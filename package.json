@@ -1,7 +1,7 @@
 {
   "name": "v2ptools",
   "productName": "V2PTools",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "V2PTools",
   "main": "electron/main.js",
   "author": {
@@ -10,6 +10,27 @@
   },
   "license": "MIT",
   "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "fetch-core": "node scripts/fetch-core.js",
+    "fetch-rules": "node scripts/fetch-rules.js",
+    "update": "node scripts/update-components.js",
+    "update:check": "node scripts/update-components.js --check",
+    "bump": "node scripts/bump-version.js",
+    "preflight": "node scripts/preflight.js",
+    "dist": "node scripts/preflight.js && node scripts/build-win.js",
+    "dist:exe": "node scripts/preflight.js && node scripts/build-portable.js",
+    "verify-package": "node scripts/verify-package.js",
+    "verify-routing": "node scripts/verify-routing.js",
+    "test-ruleformat": "node scripts/test-ruleformat.js",
+    "test-sysproxy": "node scripts/test-sysproxy.js",
+    "test-gateway": "node scripts/test-gateway.js",
+    "test-proxystate": "node scripts/test-proxystate.js",
+    "test-clash": "node scripts/test-clash.js",
+    "test-boot-guard": "node scripts/test-boot-guard.js",
+    "icon": "electron scripts/make-icon.js"
+  },
   "dependencies": {
     "js-yaml": "^4.1.0",
     "qrcode": "^1.5.4",
