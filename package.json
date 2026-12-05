@@ -17,6 +17,7 @@
     "fetch-rules": "node scripts/fetch-rules.js",
     "update": "node scripts/update-components.js",
     "update:check": "node scripts/update-components.js --check",
+    "verify-custom-rules": "node scripts/update-components.js --verify",
     "bump": "node scripts/bump-version.js",
     "preflight": "node scripts/preflight.js",
     "dist": "node scripts/preflight.js && node scripts/build-win.js",
