@@ -52,6 +52,7 @@ scripts/test-node-proxy.js  借道可用节点拉订阅（假 SOCKS5 + 真内核
 | 1.6.3 | 工具栏「定位」：跳到当前代理 / 已勾选，自动清筛选并描边 |
 | 1.6.4 | 排序空值 / 无效值沉底；右键「跳转到当前代理 / 已勾选」 |
 | 1.6.5 | 内核升 v1.19.34 + 规则重生成 + `scripts/update-components.js` 更新流程 |
+| 1.6.6 | 规则更新守卫：自定义站点（`forceProxyDomains` / `overseasDnsDomains`）不写进上游规则，拉规则后自动校验其优先级 |
 
 ---
 
