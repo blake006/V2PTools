@@ -6,14 +6,18 @@
  * 用法：
  *   node scripts/update-components.js --check            # 只检查，不下载
  *   node scripts/update-components.js --core v1.19.34    # 下载并校验指定内核
- *   node scripts/update-components.js --rules            # 重新拉取分流规则
+ *   node scripts/update-components.js --rules            # 重新拉取分流规则（自动校验自定义站点）
  *   node scripts/update-components.js --all              # 内核（最新稳定版）+ 规则
+ *   node scripts/update-components.js --verify           # 只校验自定义站点规则是否仍然优先生效
  *
  * 约定（与 README「组件更新规则」一致）：
  *   - 内核只跟上游正式 release，不跟 alpha/预发布
  *   - 内核升级必须过两步：`mihomo -v` 版本对得上、`mihomo -t` 能通过现有 gateway.yaml
  *   - 规则条目数环比变化超过 30% 视为异常，需要人工确认后再打包
  *   - 组件更新只占 patch 位（如 1.6.4 → 1.6.5），不因换内核而升 minor
+ *   - 自定义站点规则只存在 settings.json（forceProxyDomains / overseasDnsDomains），
+ *     不写进 cn-domain / cn-cidr / gfw-domain，所以规则怎么更新都不会覆盖它们；
+ *     拉完规则必须跑校验，确认它们仍然排在 RULE-SET 之前
  */
 
 const fs = require('fs');
@@ -160,6 +164,70 @@ function updateRules() {
   }
   if (warn) console.log('提示：确认后再打包；规则格式已由 fetch-rules 内部 validatePayload 自检。');
   console.log('规则已更新：assets/rules/*.yaml（打包时进 resources/rules）');
+  if (!verifyCustomRules()) process.exit(1);
+}
+
+/**
+ * 自定义站点规则守卫。
+ *
+ * 用户自己加的站点（settings.json 的 forceProxyDomains / overseasDnsDomains）不能写进
+ * 上游规则文件——那样每次 fetch-rules 都会被覆盖。这里按运行时的真实生成路径校验一遍：
+ * 自定义规则必须出现在 rules 里、且排在第一个 RULE-SET 之前（否则会被 cn-domain/gfw-domain 抢先命中）。
+ */
+function verifyCustomRules() {
+  const settingsPath = path.join(process.env.APPDATA || '', 'V2PTools', 'settings.json');
+  if (!fs.existsSync(settingsPath)) {
+    console.log('\n自定义规则校验：跳过（本机没有 settings.json）');
+    return true;
+  }
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) || {};
+  } catch (e) {
+    console.log('\n自定义规则校验：跳过（settings.json 读不出来：' + e.message + '）');
+    return true;
+  }
+  const proxyDomains = Array.isArray(settings.forceProxyDomains) ? settings.forceProxyDomains : [];
+  const dnsDomains = Array.isArray(settings.overseasDnsDomains) ? settings.overseasDnsDomains : [];
+  if (!proxyDomains.length && !dnsDomains.length) {
+    console.log('\n自定义规则：无（settings 里没有自定义站点），无需校验');
+    return true;
+  }
+
+  const dataDir = path.join(path.dirname(settingsPath), 'gateway');
+  const { Gateway } = require(path.join(ROOT, 'electron', 'lib', 'gateway.js'));
+  const g = new Gateway({ dataDir, rulesDir: RULES_DIR });
+  const routeMode = settings.routeMode || 'bypass-cn';
+  const routing = g.buildRouting(routeMode);
+  const firstRuleSet = routing.rules.findIndex((x) => /^RULE-SET,/.test(x));
+  let ok = true;
+
+  console.log(`\n自定义规则校验（路由模式 ${routeMode}，必须排在 RULE-SET 之前）：`);
+  for (const d of proxyDomains) {
+    const want = `DOMAIN-SUFFIX,${d},PROXY`;
+    const idx = routing.rules.indexOf(want);
+    const good = idx >= 0 && (firstRuleSet < 0 || idx < firstRuleSet);
+    if (!good) ok = false;
+    console.log(`  强制代理 ${d.padEnd(28)} ${good ? 'OK' : '✗ 失败'}（位置 ${idx}，首个 RULE-SET 在 ${firstRuleSet}）`);
+  }
+
+  if (dnsDomains.length) {
+    const cfg = g.buildConfig(
+      { name: 'CHECK', type: 'socks5', server: '127.0.0.1', port: 1080, conf: { type: 'socks5', server: '127.0.0.1', port: 1080 } },
+      1,
+      2,
+      { routeMode, tun: false }
+    );
+    const policy = (cfg.dns && cfg.dns['nameserver-policy']) || {};
+    for (const d of dnsDomains) {
+      const good = Object.keys(policy).some((k) => k === d || k === `+.${d.replace(/^\+\./, '')}`);
+      if (!good) ok = false;
+      console.log(`  境外 DNS  ${d.padEnd(28)} ${good ? 'OK' : '✗ 失败'}（nameserver-policy: ${Object.keys(policy).join(', ') || '空'}）`);
+    }
+  }
+
+  console.log(ok ? '自定义规则全部优先生效，可以打包。' : '自定义规则没有生效，先别打包。');
+  return ok;
 }
 
 (async () => {
@@ -169,6 +237,9 @@ function updateRules() {
     updateCore(args[i + 1]);
   }
   if (has('--rules')) updateRules();
+  if (has('--verify')) {
+    if (!verifyCustomRules()) process.exit(1);
+  }
   if (has('--all')) {
     const lc = await latestCore();
     updateCore(`v${lc.version}`);

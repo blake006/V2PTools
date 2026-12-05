@@ -379,6 +379,28 @@ npm run bump && npm run dist      # 进位版本号并打包
 `update-components.js` 的判定全部来自事实：内核版本读 `mihomo -v`，规则时间读 yaml 头部注释，
 上游信息走 `api.github.com`（`raw.githubusercontent.com` 在本机常被拦，脚本因此不用 raw）。
 
+### 自定义站点规则（规则更新永远不会覆盖）
+
+三份规则文件（`cn-domain` / `cn-cidr` / `gfw-domain`）只由 `fetch-rules.js` 从上游生成，
+**自己的站点不写进去**——写进去下一次拉规则就没了。自定义站点只存 `settings.json`：
+
+| 配置项 | 作用 | 例 |
+|---|---|---|
+| `forceProxyDomains` | 这些域名强制走节点，优先于 CN 直连判断 | `["minimax.io"]` |
+| `overseasDnsDomains` | 这些域名用境外 DoH 解析（支持 `+.` 通配） | `["+.minimax.io"]` |
+
+网关每次启动按「自检域名 → 自定义强代 → RULE-SET → MATCH」的顺序生成 `gateway.yaml`，
+所以上游规则怎么更新都不会覆盖自定义站点，也不会被 `cn-domain` 里同名的 DIRECT 抢先命中
+（`cn-domain` 本身就含 `+.minimax.io`、`+.minimaxi.com`，没这层顺序就会被判直连——MiniMax 全球站取不到额度就是这么来的）。
+
+改完 `settings.json` 后重启代理（关一次再开）即可生效；加站点不需要重新打包。校验：
+
+```bash
+npm run verify-custom-rules   # 打印每条自定义规则的命中位置，必须在首个 RULE-SET 之前
+```
+
+`npm run update -- --rules` / `--all` 拉完规则会自动跑这套校验，不通过直接退出、不会产出可打包的规则。
+
 ### 版本号
 
 **patch 位只到 9，跳过 `.10`**：`1.4.0 → … → 1.4.9 → 1.5.0 → 1.5.1 …`。
