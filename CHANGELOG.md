@@ -2,7 +2,9 @@
 
 版本号规则见 README「版本号」：patch 位只到 9，`.9` 之后进位到下一个 minor 的 `.0`，不产生 `.10`。
 
-## 未发布（工具与文档，运行时行为不变）
+## 1.6.6
+
+运行时行为与 1.6.5 完全一致（内核 v1.19.34、规则 2026-12-05），本版只是把上一轮的规则守卫与文档正式打进发布包。
 
 - `update-components.js` 新增 `--verify`：按运行时真实生成路径校验 `forceProxyDomains` / `overseasDnsDomains` 是否仍排在首个 `RULE-SET` 之前；`--rules` / `--all` 拉完规则自动执行，不通过即退出。
 - README 新增「自定义站点规则（规则更新永远不会覆盖）」：说明自定义站点只存 `settings.json`、不写进三份规则文件，以及 `npm run verify-custom-rules` 的用法。
