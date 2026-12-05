@@ -40,6 +40,19 @@ scripts/test-node-proxy.js  借道可用节点拉订阅（假 SOCKS5 + 真内核
 改动文件：`electron/main.js`、`electron/preload.js`、`electron/lib/store.js`、
 `renderer/index.html`、`renderer/app.js`、`renderer/style.css`、`package.json`、`build/portable.nsi`。
 
+本地增强（1.5.7 起，逐版累积）：
+
+| 版本 | 内容 |
+|---|---|
+| 1.5.7 | 单实例守卫：第二个实例直接退出，不再多开窗口 / 互相抢锁闪退 |
+| 1.5.9 | `ensureOnScreenBounds`：托盘关闭后窗口落到屏外时自动拉回主屏 |
+| 1.6.0 | `electron/assets/icon.ico|icon.png` 随包 + 托盘图标候选链兜底 |
+| 1.6.1 | 启动 / 恢复 / 退出 / 批量检测提速（窗口 `did-finish-load` 即显示、体检后置、检测并发 16） |
+| 1.6.2 | 多选节点时系统代理只接受单选，不再静默取第一个 |
+| 1.6.3 | 工具栏「定位」：跳到当前代理 / 已勾选，自动清筛选并描边 |
+| 1.6.4 | 排序空值 / 无效值沉底；右键「跳转到当前代理 / 已勾选」 |
+| 1.6.5 | 内核升 v1.19.34 + 规则重生成 + `scripts/update-components.js` 更新流程 |
+
 ---
 
 ## 从 IPHealth 同步的内容
@@ -337,6 +350,34 @@ npm run dist
 > 注意：如果当前 shell 里存在 `ELECTRON_RUN_AS_NODE=1`，打包后的 exe 会被当成 Node 运行
 > （表现为 `V2PTools.exe --version` 输出 `v20.18.1` 而不是 Electron 版本、界面不出现）。
 > 用 `env -u ELECTRON_RUN_AS_NODE` 启动，或直接在资源管理器里双击。
+
+### 组件更新规则（内核 / 规则）
+
+工具只用两个外部组件，都随包分发、运行时不联网：
+
+| 组件 | 来源 | 更新节奏 | 升级门槛 |
+|---|---|---|---|
+| 内核 `resources/core/mihomo.exe` | `MetaCubeX/mihomo` 正式 release | 跟随上游，出现与本机用法相关的修复（HTTP 代理、DNS、TUN、组播等）时升 | `mihomo -v` 版本对得上；`mihomo -t` 能通过现有 `gateway.yaml`；起内核后 `/version`、出口 IP、`agent.minimax.io` 三项冒烟 |
+| 分流规则 `resources/rules/*.yaml` | `Loyalsoldier/clash-rules@release` | 每月至少一次，或上游 `release` 分支有结构改动时 | `fetch-rules.js` 内置 `validatePayload()` 自检通过；条目数环比变化 >30% 需人工确认 |
+| `wintun.dll` | 随内核包要求 | 仅内核要求新版本时换 | 与内核 `-v` 的 `Use tags` 一致即可 |
+
+约束：
+
+- 内核只跟**正式 release**，不跟 `Prerelease-Alpha`（当前停在 2024-08，不可作为长期基线）。
+- 组件更新只占 patch 位（如 1.6.4 → 1.6.5）；界面/功能改动才考虑进 minor。
+- Electron 大版本、`js-yaml` 等依赖升级单独开版，并跑完 `npm run test-*` 全套。
+- 每次发版同步更新 `CHANGELOG.md`、本 README 的「本地增强」清单与三处版本号（`package.json` / asar 内 `package.json` / exe 资源版本）。
+
+```bash
+npm run update:check              # 只看：本机内核+规则 vs 上游最新
+npm run update -- --core v1.19.34 # 换内核（自动备份 .bak + -t 校验，失败回滚）
+npm run update -- --rules         # 重拉规则（打印条目数环比）
+npm run update -- --all           # 内核到上游最新 + 规则
+npm run bump && npm run dist      # 进位版本号并打包
+```
+
+`update-components.js` 的判定全部来自事实：内核版本读 `mihomo -v`，规则时间读 yaml 头部注释，
+上游信息走 `api.github.com`（`raw.githubusercontent.com` 在本机常被拦，脚本因此不用 raw）。
 
 ### 版本号
 
