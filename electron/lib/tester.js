@@ -245,12 +245,18 @@ async function testLatency(proxyPort, opts = {}) {
   const urls = opts.urls && opts.urls.length ? opts.urls : DEFAULT_LATENCY_URLS;
   const samples = [];
   const rounds = opts.rounds || 3;
+  const timeout = opts.timeout || 8000;
+  // 单节点总预算：死节点不该把所有备用 URL 各吃满一次超时（5 个 URL × 5s = 25s/节点）
+  const budget = opts.budget || 0;
+  const startedAt = Date.now();
+  const overBudget = () => budget > 0 && Date.now() - startedAt > budget;
   let usedUrl = '';
   let lastError = '';
 
   // 预热：结果不计入统计，避免首包 DNS 解析拖高延迟与抖动
-  const warm = await tryUrls(proxyPort, urls, {
-    timeout: opts.timeout || 8000,
+  // 预热只试前两个 URL —— 代理不通时这已是明确的失败信号，没必要再为剩下几个各等一轮
+  const warm = await tryUrls(proxyPort, urls.slice(0, 2), {
+    timeout,
     signal: opts.signal,
     wantBody: false,
   });
@@ -261,9 +267,14 @@ async function testLatency(proxyPort, opts = {}) {
   usedUrl = warm.url;
 
   for (let i = 0; i < rounds; i += 1) {
+    if (overBudget()) break;
+    // 已经失败过一次后只留「上次成功的 URL + 一个备选」，避免失败路径把超时乘成倍数
+    const candidates = i === 0
+      ? [usedUrl, ...urls.filter((u) => u !== usedUrl)]
+      : [usedUrl, ...urls.filter((u) => u !== usedUrl)].slice(0, 2);
     // eslint-disable-next-line no-await-in-loop
-    const r = await tryUrls(proxyPort, [usedUrl, ...urls.filter((u) => u !== usedUrl)], {
-      timeout: opts.timeout || 8000,
+    const r = await tryUrls(proxyPort, candidates, {
+      timeout,
       signal: opts.signal,
       wantBody: false,
     });

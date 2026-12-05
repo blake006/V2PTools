@@ -53,6 +53,7 @@ scripts/test-node-proxy.js  借道可用节点拉订阅（假 SOCKS5 + 真内核
 | 1.6.4 | 排序空值 / 无效值沉底；右键「跳转到当前代理 / 已勾选」 |
 | 1.6.5 | 内核升 v1.19.34 + 规则重生成 + `scripts/update-components.js` 更新流程 |
 | 1.6.6 | 规则更新守卫：自定义站点（`forceProxyDomains` / `overseasDnsDomains`）不写进上游规则，拉规则后自动校验其优先级 |
+| 1.6.7 | 长列表窗口化渲染（DOM -97.5%、渲染进程内存 475→170MB）、表格重建 240→36ms、死节点检测 80→55s、启动 1.38→0.99s |
 
 ---
 
@@ -442,3 +443,4 @@ npm run dist            # 产物文件名与 exe 内嵌版本号自动跟着变
 
 MIT，基于 [IPHealth](https://github.com/blake006/IPHealth)（MIT, © black-ant）扩展。
 原项目结构与检测逻辑保持不变，新增部分同样以 MIT 发布。
+

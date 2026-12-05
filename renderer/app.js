@@ -176,10 +176,9 @@ function nodeVisible(n) {
 
 /** 重新计算所有筛选相关的显示（行可见性 / 条件条 / 分面计数 / 状态计数） */
 function applyFilters() {
-  for (const tr of rowMap.values()) {
-    const n = tr.__node;
-    if (n) tr.style.display = matchesFilters(n) ? '' : 'none';
-  }
+  // 窗口化后「可见性」不再靠逐行 display 切换，而是先算出可见集合，再重建窗口
+  computeView();
+  renderWindow(true);
   renderActiveFilters();
   updateFilterBadge();
   scheduleSidebar();
@@ -469,30 +468,99 @@ function healthHtml(n) {
     </div>`;
 }
 
-function renderTable() {
-  const tbody = $('#tbody');
-  const list = sortedNodes();
-  const frag = document.createDocumentFragment();
-  rowMap.clear();
+/* 长列表窗口化
+ * 1402 个节点全量建 DOM 时渲染进程实测 ~475MB（100 节点时只要 ~134MB），
+ * 所以只渲染视口附近的行，用上下两个占位行撑出真实滚动高度。
+ * 行高固定 37px（table-layout:fixed + nowrap），所以占位高度可以精确算。 */
+const ROW_H = 37;
+const VIRTUAL_MIN = 200;
+const OVERSCAN = 12;
+let viewList = []; // 当前「筛选 + 排序」后的可见节点
+let winStart = -1;
+let winEnd = -1;
 
-  for (const n of list) {
-    const tr = document.createElement('tr');
-    tr.dataset.id = n.id;
-    if (state.selected.has(n.id)) tr.classList.add('selected');
-    if (n.status === 'fail') tr.classList.add('fail');
-    if (proxyInUseId() === n.id) tr.classList.add('in-use');
-    tr.innerHTML = rowHtml(n);
-    tr.__node = n;
-    frag.appendChild(tr);
-    rowMap.set(n.id, tr);
+function computeView() {
+  viewList = sortedNodes().filter((n) => matchesFilters(n));
+}
+
+function rowClassOf(n) {
+  let cls = '';
+  if (state.selected.has(n.id)) cls += ' selected';
+  if (n.status === 'fail') cls += ' fail';
+  if (proxyInUseId() === n.id) cls += ' in-use';
+  return cls ? ` class="${cls.trim()}"` : '';
+}
+
+function spacerRow(h) {
+  return `<tr class="spacer" aria-hidden="true"><td colspan="14" style="height:${h}px"></td></tr>`;
+}
+
+function renderWindow(force) {
+  const tbody = $('#tbody');
+  const total = viewList.length;
+
+  // 短列表不值得窗口化：一次建全量，行为与旧版完全一致
+  if (total <= VIRTUAL_MIN) {
+    const parts = new Array(total);
+    for (let i = 0; i < total; i++) parts[i] = `<tr data-id="${esc(viewList[i].id)}"${rowClassOf(viewList[i])}>${rowHtml(viewList[i])}</tr>`;
+    tbody.innerHTML = parts.join('');
+    rowMap.clear();
+    const rows = tbody.children;
+    for (let i = 0; i < total; i++) {
+      const tr = rows[i];
+      if (!tr) break;
+      tr.__node = viewList[i];
+      rowMap.set(viewList[i].id, tr);
+    }
+    winStart = 0;
+    winEnd = total;
+    return;
   }
-  tbody.innerHTML = '';
-  tbody.appendChild(frag);
-  $('#emptyState').classList.toggle('show', list.length === 0);
-  const proxyBtn = $('#btnProxy');
-  if (proxyBtn) proxyBtn.disabled = !list.length || state.proxyBusy;
-  updateStats();
+
+  const scroller = $('#tableScroll');
+  const vh = (scroller && scroller.clientHeight) || 600;
+  // 筛选后行数变少时，先夹一次 scrollTop，避免停在空白区
+  if (scroller) {
+    const maxTop = Math.max(0, total * ROW_H - vh);
+    if (scroller.scrollTop > maxTop) scroller.scrollTop = maxTop;
+  }
+  const per = Math.ceil(vh / ROW_H) + 1;
+  let start = Math.floor(((scroller && scroller.scrollTop) || 0) / ROW_H) - OVERSCAN;
+  if (start < 0) start = 0;
+  let end = start + per + OVERSCAN * 2;
+  if (end > total) {
+    end = total;
+    start = Math.max(0, end - per - OVERSCAN * 2);
+  }
+  if (!force && start === winStart && end === winEnd) return;
+  winStart = start;
+  winEnd = end;
+
+  const parts = [];
+  if (start > 0) parts.push(spacerRow(start * ROW_H));
+  for (let i = start; i < end; i++) parts.push(`<tr data-id="${esc(viewList[i].id)}"${rowClassOf(viewList[i])}>${rowHtml(viewList[i])}</tr>`);
+  if (end < total) parts.push(spacerRow((total - end) * ROW_H));
+  tbody.innerHTML = parts.join('');
+
+  rowMap.clear();
+  const rows = tbody.children;
+  const off = start > 0 ? 1 : 0;
+  for (let i = start; i < end; i++) {
+    const tr = rows[off + (i - start)];
+    if (!tr) break;
+    tr.__node = viewList[i];
+    rowMap.set(viewList[i].id, tr);
+  }
+}
+
+function renderTable() {
+  winStart = -1;
+  winEnd = -1;
   applyFilters();
+  $('#emptyState').classList.toggle('show', state.nodes.length === 0);
+  const proxyBtn = $('#btnProxy');
+  if (proxyBtn) proxyBtn.disabled = !state.nodes.length || state.proxyBusy;
+  updateStats();
   updateSelInfo();
   // 新行按默认顺序生成，这里按用户保存的列顺序重排一次
   applyColumnOrder();
@@ -516,7 +584,7 @@ function updateRow(n) {
   set('isp', esc(n.isp || '—'));
   set('iptype', ipTypeCell(n));
   set('health', healthHtml(n));
-  tr.style.display = nodeVisible(n) ? '' : 'none';
+  // 可见性交给 applyFilters 重算（窗口化后行是否在 DOM 里由窗口决定，不能再逐行 display）
 }
 
 /* ------------------------------------------------------------------ */
@@ -1429,6 +1497,8 @@ async function runTest(mode, onlySelected, scope) {
   // 侧栏的分组/协议/国家计数依赖节点状态，检测完必须重绘，
   // 否则「可用 12」还停留在检测前的数字
   renderSidebar();
+  // 检测会改变节点状态，若当前有「按状态筛选」，窗口内容要跟着重算
+  applyFilters();
 }
 
 function handleTestEvent(ev) {
@@ -1685,8 +1755,16 @@ function locateNodeIds(ids, msg) {
     toast('目标被筛选条件挡住了，已清除筛选', '', 2600);
   }
 
-  const firstRow = rowMap.get(ids[0]);
-  if (!firstRow) return toast('目标节点不在当前表格里', 'err');
+  // 窗口化后行不一定在 DOM 里：先按可见列表算出下标，滚到对应位置再重建这一段
+  const idx = viewList.findIndex((n) => n.id === ids[0]);
+  if (idx < 0) return toast('目标节点不在当前表格里', 'err');
+
+  const scroller = $('#tableScroll');
+  if (scroller) {
+    const target = idx * ROW_H - Math.round(scroller.clientHeight / 2) + Math.round(ROW_H / 2);
+    scroller.scrollTop = Math.max(0, target);
+  }
+  renderWindow(true);
 
   for (const id of ids) {
     const tr = rowMap.get(id);
@@ -1696,7 +1774,6 @@ function locateNodeIds(ids, msg) {
     tr.classList.add('locate-flash');
     setTimeout(() => tr.classList.remove('locate-flash'), 1600);
   }
-  firstRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
   if (msg) toast(msg, 'ok', 2000);
 }
 
@@ -2897,6 +2974,20 @@ $('#checkAll').addEventListener('change', (e) => {
   else state.selected.clear();
   renderTable();
 });
+
+// 窗口化滚动：按帧合并，只重画进入视口的那一段
+(function initVirtualScroll() {
+  const scroller = $('#tableScroll');
+  if (!scroller) return;
+  let pending = 0;
+  scroller.addEventListener('scroll', () => {
+    if (pending) return;
+    pending = requestAnimationFrame(() => {
+      pending = 0;
+      renderWindow(false);
+    });
+  }, { passive: true });
+})();
 
 $('#tbody').addEventListener('click', async (e) => {
   const check = e.target.closest('[data-check]');

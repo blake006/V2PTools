@@ -242,6 +242,8 @@ table.grid { width: 100%; min-width: 1360px; border-collapse: separate; border-s
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .grid tbody tr { transition: background .1s; }
+/* 窗口化占位行：只负责撑高度，不能有内边距/边框，否则 1400 行会累计出明显误差 */
+.grid tbody tr.spacer td { padding: 0; border: 0; }
 .grid tbody tr:hover { background: var(--bg-hover); }
 .grid tbody tr.selected { background: var(--accent-soft); }
 .grid tbody tr.fail td { opacity: .72; }

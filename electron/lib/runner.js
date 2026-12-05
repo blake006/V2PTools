@@ -204,6 +204,8 @@ class Runner {
               urls: latencyUrls,
               timeout: latencyTimeout,
               rounds: 3,
+              // 单节点总预算：避免死节点在多个备用 URL 上各等满一次超时
+              budget: Math.max(6000, latencyTimeout * 2),
               signal: null,
             });
           } else {
