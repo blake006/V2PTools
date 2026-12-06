@@ -421,7 +421,7 @@ npm run bump && npm run dist      # 进位版本号并打包
 所以上游规则怎么更新都不会覆盖自定义站点，也不会被 `cn-domain` 里同名的 DIRECT 抢先命中
 （`cn-domain` 本身就含 `+.minimax.io`、`+.minimaxi.com`，没这层顺序就会被判直连——MiniMax 全球站取不到额度就是这么来的）。
 
-改完 `settings.json` 后重启代理（关一次再开）即可生效；加站点不需要重新打包。校验：
+**怎么改**：设置 → 系统代理 → 「自定义站点规则」，一行一个域名（`*.` 前缀会自动归一化），保存即写回 `settings.json`；代理开着时保存会自动重建内核配置，不用手动关开。也可以继续手改 `settings.json` 后重启代理。加站点不需要重新打包。校验：
 
 ```bash
 npm run verify-custom-rules   # 打印每条自定义规则的命中位置，必须在首个 RULE-SET 之前

@@ -1,4 +1,4 @@
-# V2PTools 开发记录：核心链路、TUN 与发布（1.6.4 → 1.6.9）
+# V2PTools 开发记录：核心链路、TUN 与发布（1.6.4 → 1.7.1）
 
 > 用途：把最近几个版本动过的「功能面」按区域记下来，作为后续开发的落地笔记。
 > 记录原则：只写**代码里真实存在的结构与约束**；数值都是本机实测，不是估计。
@@ -16,6 +16,8 @@
 | 1.6.7 | 性能与内存：列表窗口化、表格一次拼串、死节点检测预算 | Release 470402458 |
 | 1.6.8 | 开机自启改计划任务、提权失败不退出、TUN 网卡启用（初版自检） | Release 470884439 |
 | 1.6.9 | 单实例锁交接修复、TUN 生效校验 + 三级自愈、TUN 固定全局、关闭自启删任务、组件脚本回滚 | Release 470914386，tag `v1.6.9`，commit `181d4fbc`，asset 839580258 |
+| 1.7.0 | 构建链：`package.json` 补 `build` 段（此前缺失 → 干净克隆 `npm run dist` 预检即失败）、打包排除项白名单化、桌面 CI；修正类型列降序不反转 | Release 471069806，tag `v1.7.0`，commit `703b3b7`，asset 840367752 |
+| 1.7.1 | 自定义站点规则 UI（不再手改 `settings.json`）、三处日志轮转、Android `fetch-core` 注释版本、新增 2 条回归用例 | 见 CHANGELOG |
 
 版本号规则：patch 位只到 9，`.9` 之后进位到下一 minor 的 `.0`，不产生 `.10`。
 
@@ -173,9 +175,9 @@ node --check electron\main.js                               # 逐文件语法校
 
 **P2**
 
-5. `tun-diag.log` 无轮转（现 134 字节），建议 512KB 截断。
-6. `android/scripts/fetch-core.js` 注释里的内核版本仍旧。
-7. 自定义站点规则无 UI 入口，只能手改 `settings.json`。
+5. ~~`tun-diag.log` 无轮转~~ → 1.7.1 已加轮转：`gateway.log` 8MB / `boot.log` 1MB / `tun-diag.log` 512KB，各留一代（`electron/lib/logRotate.js`）。
+6. ~~`android/scripts/fetch-core.js` 注释里的内核版本仍旧~~ → 1.7.1 已改成 1.19.34。
+7. ~~自定义站点规则无 UI 入口~~ → 1.7.1 已加「设置 → 系统代理 → 自定义站点规则」文本框；保存时自动派生 `overseasDnsDomains`（`+.域`），代理开着也会重建配置。
 8. 自启任务删除时机：仅在「启动时 / 改设置时」检查，若用户手动删了任务不会被自动重建（可接受，但要知道）。
 9. 包内 `package.json` 仍带 20 条指向未打包 `scripts/` 的 scripts（不影响运行：Electron 只读 name/version/main）。彻底瘦身需在打包时重写 asar，收益低于风险，暂缓。
 10. `build.files` 白名单已生效，但 `node_modules` 里的运行期依赖仍会进包（预期行为，别当漏包处理）。

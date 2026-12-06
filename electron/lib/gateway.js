@@ -62,6 +62,7 @@ function dnsPolicyKeys(raw) {
 
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
+const { rotateIfBig } = require('./logRotate');
 const path = require('path');
 const net = require('net');
 const http = require('http');
@@ -543,6 +544,8 @@ class Gateway {
       if (pre.warnings && pre.warnings.length) this.onLog('内核兼容提示（不影响启动）：' + pre.warnings.join('；'));
     }
 
+    // 内核日志每次启动都以 w 重开；上一轮如果很长，先滚一份留证据再截断
+    rotateIfBig(this.logPath, 8 * 1024 * 1024);
     const out = fs.openSync(this.logPath, 'w');
     this.proc = spawn(this.corePath, ['-d', this.dataDir, '-f', this.configPath], {
       cwd: this.dataDir,
@@ -667,7 +670,10 @@ class Gateway {
   /** 诊断日志：TUN 这类「内核说成功、系统没生效」的问题必须留证据 */
   diag(msg) {
     try {
-      fs.appendFileSync(path.join(this.dataDir, 'tun-diag.log'), `${new Date().toISOString()} ${msg}\n`);
+      const diagFile = path.join(this.dataDir, 'tun-diag.log');
+      // 每轮自愈都写几行，不设上限的话跑几个月就是几 MB 的无用记录
+      rotateIfBig(diagFile, 512 * 1024);
+      fs.appendFileSync(diagFile, `${new Date().toISOString()} ${msg}\n`);
     } catch (e) {}
   }
 

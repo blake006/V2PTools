@@ -10,7 +10,7 @@
  * 用法:
  *   node scripts/fetch-core.js                 # 只下 arm64-v8a
  *   node scripts/fetch-core.js --all-abi       # 同时下 armeabi-v7a
- *   node scripts/fetch-core.js --version 1.19.33
+ *   node scripts/fetch-core.js --version 1.19.34
  */
 
 const fs = require('fs');

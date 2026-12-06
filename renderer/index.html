@@ -441,6 +441,11 @@
           </select>
           <span class="tip">已开启时切换立即生效，端口不变；规则内置在安装包里，运行时不联网</span>
         </div>
+        <div class="field">
+          <label>自定义站点规则</label>
+          <textarea id="setForceProxyDomains" class="textarea textarea-sm" spellcheck="false" placeholder="每行一个域名，支持 *. 前缀，例如&#10;minimax.io&#10;*.openai.com"></textarea>
+          <span class="tip">这些站点在「绕过大陆 / 仅名单代理」下强制走节点，并自动改用境外 DNS 解析（子域一并生效）；代理开着时保存会立刻重建配置。TUN 本身全局，不受影响。</span>
+        </div>
         <div class="field-row">
           <div class="field">
             <label>本地监听端口</label>

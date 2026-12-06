@@ -3,6 +3,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, clipboard, Tray, Menu, nativeImage, screen, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { rotateIfBig } = require('./lib/logRotate');
 const { execFile } = require('child_process');
 const http = require('http');
 
@@ -182,7 +183,10 @@ if (!gotLock) {
 function bootLog(msg) {
   if (!process.env.V2P_DEBUG) return;
   try {
-    fs.appendFileSync(path.join(app.getPath('userData'), 'boot.log'), `${new Date().toISOString()} ${msg}\n`);
+    const bootFile = path.join(app.getPath('userData'), 'boot.log');
+    // 每次启动都会追加几十行，长年累积会变成没人看的几 MB；超过 1MB 滚一份
+    rotateIfBig(bootFile, 1024 * 1024);
+    fs.appendFileSync(bootFile, `${new Date().toISOString()} ${msg}\n`);
   } catch (e) {}
 }
 

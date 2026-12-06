@@ -2082,6 +2082,7 @@ function fillSettings() {
   $('#setProxyWinhttp').checked = !!s.systemProxyWinhttp;
   $('#setSubProxy').value = s.subProxy || '';
   $('#setRouteMode').value = s.routeMode || 'global';
+  $('#setForceProxyDomains').value = (s.forceProxyDomains || []).join('\n');
   $('#setProxyState').value =
     state.proxy && state.proxy.on ? `已开启 · 127.0.0.1:${state.proxy.gateway.port}` : '已关闭';
 }
@@ -2089,6 +2090,14 @@ function fillSettings() {
 async function saveSettings() {
   const prevPort = state.settings.systemProxyPort;
   const prevRoute = state.settings.routeMode;
+  const prevDomains = JSON.stringify(state.settings.forceProxyDomains || []);
+  // 自定义站点：一行一个（也接受逗号分隔），去掉用户可能顺手写的 *. 前缀
+  const forceDomains = [...new Set(
+    $('#setForceProxyDomains')
+      .value.split(/[\r\n,]+/)
+      .map((x) => x.trim().replace(/^\*\./, '').replace(/^\./, ''))
+      .filter(Boolean)
+  )];
   state.settings = {
     ...state.settings,
     concurrency: Math.max(1, Math.min(32, parseInt($('#setConcurrency').value, 10) || 8)),
@@ -2104,13 +2113,17 @@ async function saveSettings() {
     systemProxyWinhttp: $('#setProxyWinhttp').checked,
     subProxy: $('#setSubProxy').value.trim(),
     routeMode: $('#setRouteMode').value,
+    forceProxyDomains: forceDomains,
+    // 境外 DNS 策略跟着自定义站点走，用户不用填两遍（+ 前缀匹配子域）
+    overseasDnsDomains: forceDomains.map((d) => '+.' + d),
   };
   await window.api.setStore('settings', state.settings);
   applyTheme(state.settings.theme);
   closeModal('settingsModal');
 
   const on = state.proxy && state.proxy.on;
-  if (on && prevRoute !== state.settings.routeMode) {
+  if (on && (prevRoute !== state.settings.routeMode || prevDomains !== JSON.stringify(forceDomains))) {
+    // 站点规则是写进 gateway.yaml 的，改完必须重建内核配置才会生效
     await setRouteMode(state.settings.routeMode);
     return;
   }

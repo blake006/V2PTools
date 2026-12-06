@@ -71,7 +71,7 @@ jobs:
           set -e
           # test-subscribe / test-sysproxy / test-gateway 需要 electron 运行时或真实内核端口，
           # 这里只跑纯逻辑用例；它们由 package 任务或本地人工验证覆盖
-          for t in test-parser test-merge test-ruleformat test-config test-share-link test-sort; do
+          for t in test-parser test-merge test-ruleformat test-config test-share-link test-sort test-logrotate test-custom-rules; do
             echo "===== $t ====="
             node "scripts/$t.js"
           done
