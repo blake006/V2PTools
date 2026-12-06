@@ -11,8 +11,8 @@ android {
         applicationId = "com.v2ptools.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.2.2"
+        versionCode = 20
+        versionName = "1.3.0"
     }
 
     // 固定签名：CI 每次重建的 debug keystore 都不同，会导致「包冲突、无法覆盖安装」。
@@ -67,6 +67,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 内核控制接口的 WebSocket 客户端（/logs /traffic /connections）。
+    // 页面源是 https，前端直连 ws://127.0.0.1:9090 会被混合内容策略拦，
+    // 只能原生代连；OkHttp 的 WS 实现比手写帧解析可靠得多。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // 扫码导入：CaptureActivity + zxing core（纯离线解码，不依赖 Google 服务）
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

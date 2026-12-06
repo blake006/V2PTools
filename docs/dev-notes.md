@@ -235,6 +235,43 @@ node _tools\asar-pack.js _src168 _build\app-X.Y.Z.asar
 | `scripts/update-components.js` | — | 内核/规则更新、`--verify` 守卫、失败回滚 |
 ---
 
+## 六之二、安卓 1.3.0：把内核的「眼睛」接上
+
+前几版排查 502、孤儿内核、订阅导入失败，全靠 `adb` 拉 `core.log`、`curl` 打端口。
+问题不在不会看，而在**手机上根本没有观察入口**。
+
+关键事实：mihomo 自带 RESTful 控制口，配置里一直写着 `external-controller: 127.0.0.1:9090`，
+但我们从 1.2.0 到 1.2.2 只用过它起内核，从没读过它的数据接口。同类客户端
+（v2rayNG / sing-box for Android / FlClash）的「实时连接 / 流量曲线 / 内核日志」全部来自这里。
+
+**一个绕不过去的坑**：页面源是 `https://appassets.androidplatform.net`（WebViewAssetLoader），
+属于安全上下文，前端直连 `ws://127.0.0.1:9090` 会被混合内容策略拦。两条路：
+放开 `MIXED_CONTENT_ALWAYS_ALLOW`（等于给整个界面松绑，不做），或原生代连（采用）。
+所以有 `CoreApi.kt`：OkHttp 建三个 WebSocket，把服务端原帧直接推给 `window.__coreEvent`。
+
+三个端点的真实报文（v1.19.34 实测）：
+
+```
+/logs          {"type":"info","payload":"[TCP] 127.0.0.1:55650 --> cp.cloudflare.com:80 match Match using DIRECT"}
+/traffic       {"up":91,"down":942,"upTotal":184,"downTotal":942}      每秒一帧
+/connections   {"downloadTotal":..,"uploadTotal":..,"memory":0,
+                "connections":[{"id":"44a2b467-...","upload":95,"download":100084,
+                  "start":"2026-12-06T22:45:09.37912006+08:00","chains":["DIRECT"],
+                  "providerChains":[""],"rule":"Match","rulePayload":"",
+                  "metadata":{"network":"tcp","type":"HTTP","host":"a.com",
+                    "destinationIP":"1.2.3.4","destinationPort":"443","process":"..."}}]}
+```
+
+注意 `connections` 在没活动连接时是 `null` 而不是 `[]`，直接 `.length` 会炸；
+前端统一 `(d.connections || [])` 兜底。
+
+**渲染节流**：`/connections` 每秒推一次全量快照，上千连接时 JSON 有几百 KB。
+日志限制 DOM 300 行（内存 800 条），连接列表只渲染前 150 条，`traffic` 帧只改顶部摘要那一行，
+绝不重建列表——`renderLimit` 那个卡死问题就是这么来的。
+
+**订阅流量**：机场在响应头里回 `subscription-userinfo: upload=..; download=..; total=..; expire=..`，
+`expire` 是秒级时间戳（个别给毫秒，按 1e12 分界判断）。不返回时整块隐藏，不显示 0/0。
+
 ## 六、安卓侧：android 分支（1.2.x）
 
 **分支策略**：桌面改动继续走 `main` + tag + Release；安卓长期在 `android` 分支迭代。

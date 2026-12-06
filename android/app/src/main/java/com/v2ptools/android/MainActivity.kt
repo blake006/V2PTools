@@ -308,8 +308,27 @@ class MainActivity : AppCompatActivity() {
                     }
                     startService(i)
                     MihomoCore.stop()
+                    // 内核没了，监控 WS 必然断；不主动收掉会一直重连刷日志
+                    CoreApi.stop()
                     return JSONObject().put("ok", true)
                 }
+                // 运行监控：订阅内核的日志 / 流量 / 连接快照（前端按面板按需开关）
+                "core.watch" -> {
+                    CoreApi.watch(
+                        a.optString("type"),
+                        a.optInt("port", 9090),
+                        a.optString("level", "")
+                    )
+                    return JSONObject().put("ok", true)
+                }
+                "core.unwatch" -> {
+                    CoreApi.unwatch(a.optString("type"))
+                    return JSONObject().put("ok", true)
+                }
+                "core.close" -> return CoreApi.closeConn(
+                    a.optInt("port", 9090),
+                    a.optString("id")
+                )
                 "core.status" -> {
                     val svc = ProxyService.instance
                     return if (svc != null) svc.statusJson() else MihomoCore.status(this@MainActivity)
@@ -466,6 +485,20 @@ class MainActivity : AppCompatActivity() {
             val act = current ?: return
             act.runOnUiThread {
                 act.web.evaluateJavascript("window.__onStatus && window.__onStatus(${JSONObject.quote(st.toString())})", null)
+            }
+        }
+
+        /**
+         * 内核运行数据推给前端。raw 是服务端原帧（JSON 字符串），前端自己 parse。
+         * type 只会是 CoreApi 里的三个常量，不存在注入风险。
+         */
+        fun emitCore(type: String, raw: String) {
+            val act = current ?: return
+            act.runOnUiThread {
+                act.web.evaluateJavascript(
+                    "window.__coreEvent && window.__coreEvent('$type', ${JSONObject.quote(raw)})",
+                    null
+                )
             }
         }
     }

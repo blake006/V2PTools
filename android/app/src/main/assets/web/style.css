@@ -418,3 +418,55 @@ body.light .sheet-mask { background: rgba(20, 30, 50, .38); }
   -webkit-overflow-scrolling: touch;
   -webkit-user-select: text; user-select: text;
 }
+
+/* ---------- 内核日志 / 实时连接 ---------- */
+
+.log-bar { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+.log-bar select { flex: 0 0 96px; width: 96px; }
+.log-bar input { flex: 1 1 auto; min-width: 0; }
+.log-bar .mini { flex: 0 0 auto; }
+
+.log-list {
+  height: 52vh;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.log-row { padding: 3px 4px; border-bottom: 1px solid rgba(38, 44, 56, 0.55); color: var(--dim); word-break: break-all; }
+.log-row:last-child { border-bottom: 0; }
+.log-row.lv-warn { color: var(--warn); }
+.log-row.lv-error { color: var(--bad); }
+.log-row.lv-debug { color: var(--faint); }
+
+.conn-sum { font-size: 12px; color: var(--faint); margin-bottom: 8px; }
+.conn-list { max-height: 56vh; overflow-y: auto; }
+.conn-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
+.conn-main { flex: 1 1 auto; min-width: 0; }
+.conn-side { flex: 0 0 auto; max-width: 44%; text-align: right; }
+.conn-main b, .conn-side b { display: block; font-size: 12.5px; font-weight: 500; word-break: break-all; }
+.conn-main span, .conn-side span { display: block; font-size: 11px; color: var(--faint); margin-top: 2px; word-break: break-all; }
+
+/* 订阅流量条 */
+.src-bar {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-elev2);
+  overflow: hidden;
+  margin: 6px 0 4px;
+}
+.src-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.src-meta { font-size: 11px; color: var(--faint); margin-bottom: 2px; }

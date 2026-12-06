@@ -142,6 +142,64 @@ w.setTimeout(async () => {
       doc.querySelector('.tabpane[data-pane="sub"]').hidden === false);
     ok('订阅地址没有被当成节点链接直接解析（不产生解析失败）',
       errors.length === 0, errors.join(' | '));
+    /* ---------- 运行监控（内核日志 / 实时连接 / 流量） ---------- */
+    const calls = [];
+    w.Native = {
+      invoke: function (m, a, cb) {
+        calls.push({ m: m, a: a });
+        w.__resolve(cb, JSON.stringify({ ok: true }));
+      }
+    };
+    w.__onStatus(JSON.stringify({ running: true, mixedPort: 7890, ctlPort: 19090 }));
+
+    click('#btnOpenLog');
+    await new Promise(function (r) { w.setTimeout(r, 60); });
+    ok('打开日志面板会订阅内核日志',
+      calls.some(function (c) { return c.m === 'core.watch' && JSON.parse(c.a).type === 'logs'; }),
+      JSON.stringify(calls));
+    ok('订阅时带上内核控制端口', calls.some(function (c) {
+      var a = c.m === 'core.watch' ? JSON.parse(c.a) : {};
+      return a.port === 19090;
+    }), JSON.stringify(calls));
+
+    w.__coreEvent('logs', JSON.stringify({ type: 'info', payload: '[TCP] 1.2.3.4:5 --> ajeyam.org:443 match Domains using 美国' }));
+    ok('日志帧能渲染成一行',
+      (doc.querySelector('#logList').textContent || '').indexOf('ajeyam.org') >= 0,
+      doc.querySelector('#logList').textContent.slice(0, 120));
+
+    w.__coreEvent('conns', JSON.stringify({
+      downloadTotal: 1048576, uploadTotal: 204800, memory: 0,
+      connections: [{ id: 'c1', upload: 100, download: 5000, rule: 'Domains', rulePayload: 'ajeyam',
+        chains: ['美国-CN2'], metadata: { host: 'ajeyam.org', destinationPort: '443', network: 'tcp' } }]
+    }));
+    var connTxt = doc.querySelector('#connList').textContent || '';
+    ok('连接帧能渲染出主机', connTxt.indexOf('ajeyam.org') >= 0, connTxt.slice(0, 120));
+    ok('连接帧能显示命中的规则', connTxt.indexOf('Domains') >= 0, connTxt.slice(0, 120));
+    ok('连接帧能显示出口链', connTxt.indexOf('美国-CN2') >= 0, connTxt.slice(0, 120));
+
+    w.__coreEvent('traffic', JSON.stringify({ up: 2048, down: 40960, upTotal: 1, downTotal: 2 }));
+    ok('流量帧能显示出实时速率',
+      (doc.querySelector('#connSum').textContent || '').indexOf('KB/s') >= 0,
+      doc.querySelector('#connSum').textContent);
+
+    click('#sheetLog .sheet-mask');
+    await new Promise(function (r) { w.setTimeout(r, 40); });
+    ok('关闭面板会退订日志', calls.some(function (c) { return c.m === 'core.unwatch'; }), JSON.stringify(calls));
+
+    /* ---------- 订阅流量头解析 ---------- */
+    var si = w.__pickSubInfo({
+      userinfo: 'upload=1073741824; download=5368709120; total=107374182400; expire=1767225600',
+      interval: 12,
+      disposition: "attachment; filename*=UTF-8''%E6%9C%BA%E5%9C%BAA"
+    });
+    ok('userinfo 解析出 upload/download/total',
+      si && si.up === 1073741824 && si.down === 5368709120 && si.total === 107374182400, JSON.stringify(si));
+    ok('expire 与建议更新间隔被解析', si.expire === 1767225600 && si.interval === 12);
+    ok('content-disposition 里取出订阅名', si.name === '机场A', si.name);
+    var empty = w.__pickSubInfo({});
+    ok('机场不返回 userinfo 时不产生假数据',
+      empty && empty.total === 0 && empty.expire === 0 && empty.used === undefined);
+
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

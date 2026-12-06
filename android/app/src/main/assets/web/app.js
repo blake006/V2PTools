@@ -421,14 +421,76 @@
 
   /* ================= 导入 ================= */
 
+  /* ---------- 订阅流量 / 到期 / 更新差异 ---------- */
+
+  /** 节点去重键，和 addNodes 用的必须完全一致，否则差异统计会飘 */
+  function nodeKey(n) {
+    return n.type + '|' + n.server + '|' + n.port + '|' + ((n.conf && (n.conf.password || n.conf.uuid)) || '');
+  }
+
+  /**
+   * 解析 subscription-userinfo：
+   *   upload=123; download=456; total=1000; expire=1767225600
+   * expire 是秒级时间戳；不少机场压根不返回，全部字段按 0 处理，界面就不显示这条。
+   */
+  function pickSubInfo(r) {
+    if (!r) return null;
+    var o = { up: 0, down: 0, total: 0, expire: 0, interval: 0, name: '' };
+    String(r.userinfo || '').split(';').forEach(function (kv) {
+      var i = kv.indexOf('=');
+      if (i < 0) return;
+      var k = kv.slice(0, i).trim().toLowerCase();
+      var v = Number(kv.slice(i + 1).trim()) || 0;
+      if (k === 'upload') o.up = v;
+      else if (k === 'download') o.down = v;
+      else if (k === 'total') o.total = v;
+      else if (k === 'expire') o.expire = v;
+    });
+    o.interval = Number(r.interval) || 0;
+    var d = String(r.disposition || '');
+    var m = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(d) || /filename\s*=\s*"?([^";]+)"?/i.exec(d);
+    if (m) {
+      var raw = m[1].trim().replace(/^["']|["']$/g, '');
+      try { o.name = decodeURIComponent(raw); } catch (e) { o.name = raw; }
+    }
+    return o;
+  }
+
+  // 只读导出：测试与排障时能直接喂一段 header 看解析结果
+  window.__pickSubInfo = pickSubInfo;
+
+  function fmtDay(sec) {
+    if (!sec) return '';
+    // 有的机场给毫秒，按 1e12 分界判一下，避免显示成 5 万年以后
+    var ms = sec > 1e12 ? sec : sec * 1000;
+    var d = new Date(ms);
+    if (isNaN(d.getTime())) return '';
+    return (d.getMonth() + 1) + '-' + d.getDate();
+  }
+
+  function subMetaHtml(s) {
+    if (!s || (!s.total && !s.expire && !s.used)) return '';
+    var out = '';
+    if (s.total > 0) {
+      var used = Number(s.used) || 0;
+      var pct = Math.max(0, Math.min(100, used / s.total * 100));
+      out += '<div class="src-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+        '<div class="src-meta">已用 ' + fmtBytes(used) + ' / ' + fmtBytes(s.total) +
+        (s.expire ? ' · ' + fmtDay(s.expire) + ' 到期' : '') + '</div>';
+    } else if (s.used) {
+      out += '<div class="src-meta">已用 ' + fmtBytes(s.used) + (s.expire ? ' · ' + fmtDay(s.expire) + ' 到期' : '') + '</div>';
+    } else if (s.expire) {
+      out += '<div class="src-meta">' + fmtDay(s.expire) + ' 到期</div>';
+    }
+    return out;
+  }
+
   function addNodes(incoming, sourceUrl) {
     var added = 0;
     var seen = {};
-    state.nodes.forEach(function (n) {
-      seen[n.type + '|' + n.server + '|' + n.port + '|' + ((n.conf && (n.conf.password || n.conf.uuid)) || '')] = true;
-    });
+    state.nodes.forEach(function (n) { seen[nodeKey(n)] = true; });
     incoming.forEach(function (n) {
-      var key = n.type + '|' + n.server + '|' + n.port + '|' + ((n.conf && (n.conf.password || n.conf.uuid)) || '');
+      var key = nodeKey(n);
       if (seen[key]) return;
       seen[key] = true;
       n.id = uid();
@@ -489,6 +551,7 @@
     var why = '';
     var last = null;
     var viaNode = '';
+    var info = null;
 
     // 1) 原生拉取：WebView 的 fetch 只能直连，被 DNS 污染的订阅站必超时
     try {
@@ -496,7 +559,7 @@
         ? (state.proxy.mixedPort || state.settings.mixedPort)
         : 0;
       var r = await call('sub.fetch', { url: url, port: port, timeout: 25000 });
-      if (r && r.ok && r.text) text = r.text;
+      if (r && r.ok && r.text) { text = r.text; info = pickSubInfo(r); }
       else {
         last = r;
         why = subErrorText(r, '原生拉取失败');
@@ -524,6 +587,7 @@
             if (r2 && r2.ok && r2.text) {
               text = r2.text;
               viaNode = usable[k].n.name || usable[k].n.server;
+              info = pickSubInfo(r2);
               break;
             }
             last = r2 || last;
@@ -540,11 +604,11 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         text = await res.text();
       } catch (e) {
-        return { text: '', why: why || e.message, viaNode: '' };
+        return { text: '', why: why || e.message, viaNode: '', info: null };
       }
     }
 
-    return { text: text, why: '', viaNode: viaNode };
+    return { text: text, why: '', viaNode: viaNode, info: info };
   }
 
   async function importSubscription(url) {
@@ -571,13 +635,16 @@
         var host = '';
         try { host = new URL(url).hostname; } catch (e) {}
         var exist = state.sources.filter(function (s) { return s.url === url; })[0];
+        var rec = exist;
         if (exist) {
           exist.count = added;
           exist.lastSync = Date.now();
           exist.error = '';
         } else {
-          state.sources.push({ id: uid(), url: url, group: host, count: added, lastSync: Date.now(), error: '' });
+          rec = { id: uid(), url: url, group: host, count: added, lastSync: Date.now(), error: '' };
+          state.sources.push(rec);
         }
+        applySubInfo(rec, got.info);
         save();
         renderSources();
       }
@@ -600,10 +667,17 @@
       .map(function (s) {
         var when = s.lastSync ? new Date(s.lastSync).toLocaleString('zh-CN', { hour12: false }) : '未更新';
         var err = s.error ? '<div class="src-err">' + esc(s.error) + '</div>' : '';
+        var meta = subMetaHtml(s);
+        // 机场会在 profile-update-interval 里给建议间隔；本地没设定时更新才提示，
+        // 否则两句话打架（"建议 12h 更新"和"定时更新：关闭"同时出现）
+        var tip = '';
+        if (s.interval && !Number(state.settings.syncInterval)) {
+          tip = ' · 机场建议 ' + s.interval + 'h 更新';
+        }
         return (
           '<div class="src-row">' +
           '<div class="src-main"><b>' + esc(s.group || '订阅') + '</b>' +
-          '<span>' + (s.count || 0) + ' 个 · ' + when + '</span>' + err + '</div>' +
+          '<span>' + (s.count || 0) + ' 个 · ' + when + tip + '</span>' + meta + err + '</div>' +
           '<div class="src-actions">' +
           '<button class="mini" data-src-update="' + s.id + '">更新</button>' +
           '<button class="mini" data-src-del="' + s.id + '">删除</button>' +
@@ -613,29 +687,50 @@
       .join('');
   }
 
-  /** 单源更新：拉取 → 解析 → 合并，返回 { ok, added, viaNode } */
+  /** 单源更新：拉取 → 解析 → 合并，返回 { ok, added, removed, viaNode } */
   async function syncSource(src) {
     var got = await fetchSubText(src.url);
     if (!got.text) {
       src.error = got.why || '拉取失败';
-      return { ok: false, added: 0 };
+      return { ok: false, added: 0, removed: 0 };
     }
     var parsed = null;
     try {
       parsed = V2P.parser.parseText(got.text, { plainType: 'socks5', source: src.url });
     } catch (e) {
       src.error = e.message;
-      return { ok: false, added: 0 };
+      return { ok: false, added: 0, removed: 0 };
     }
     if (!parsed || !parsed.nodes.length) {
       src.error = '未解析到节点';
-      return { ok: false, added: 0 };
+      return { ok: false, added: 0, removed: 0 };
     }
+
+    // 差异口径：本次订阅给出的 key 集合 vs 更新前该源已入库的 key 集合。
+    // 只统计「订阅里已经没有了」的条数，不动列表——旧节点可能已经被测过、
+    // 甚至正在当出口，自动删掉风险更大。
+    var before = {};
+    state.nodes.forEach(function (n) { if (n.source === src.url) before[nodeKey(n)] = true; });
+    var now = {};
+    parsed.nodes.forEach(function (n) { now[nodeKey(n)] = true; });
+    var removed = Object.keys(before).filter(function (k) { return !now[k]; }).length;
+
     var added = addNodes(parsed.nodes, src.url);
-    src.count = parsed.nodes.length;
+    src.count = Object.keys(now).length;
     src.lastSync = Date.now();
     src.error = '';
-    return { ok: true, added: added, viaNode: got.viaNode };
+    applySubInfo(src, got.info);
+    return { ok: true, added: added, removed: removed, viaNode: got.viaNode };
+  }
+
+  /** 把 header 里的流量/到期/更新间隔写回订阅记录 */
+  function applySubInfo(src, info) {
+    if (!info || !src) return;
+    if (info.total > 0) src.total = info.total;
+    if (info.up || info.down) src.used = (info.up || 0) + (info.down || 0);
+    if (info.expire > 0) src.expire = info.expire;
+    if (info.interval > 0) src.interval = info.interval;
+    if (info.name) src.group = info.name;
   }
 
   async function syncOneSource(id) {
@@ -648,7 +743,10 @@
     renderAll();
     renderSources();
     if (!r.ok) return toast('更新失败：' + (src.error || '未知'), 'err', 5000);
-    toast('已更新：新增 ' + r.added + ' 个' + (r.viaNode ? '（经节点「' + r.viaNode + '」）' : ''), 'ok', 4000);
+    var one = '已更新：新增 ' + r.added + ' 个';
+    if (r.removed) one += '，订阅里少了 ' + r.removed + ' 个（列表保留）';
+    if (r.viaNode) one += '（经节点「' + r.viaNode + '」）';
+    toast(one, 'ok', 4500);
   }
 
   var syncTimer = null;
@@ -667,6 +765,7 @@
     if (!state.sources.length) return toast('还没有订阅源', 'err');
 
     var added = 0;
+    var removed = 0;
     var failed = 0;
     var viaCount = 0;
     for (var i = 0; i < state.sources.length; i += 1) {
@@ -677,6 +776,7 @@
       if (!r.ok) failed += 1;
       else {
         added += r.added;
+        removed += r.removed || 0;
         if (r.viaNode) viaCount += 1;
       }
     }
@@ -684,9 +784,251 @@
     save();
     renderAll();
     renderSources();
-    var msg = '订阅更新完成：新增 ' + added + ' 个' + (failed ? '，' + failed + ' 个失败' : '');
+    var msg = '订阅更新完成：新增 ' + added + ' 个';
+    if (removed) msg += '，订阅里少了 ' + removed + ' 个（列表保留）';
+    if (failed) msg += '，' + failed + ' 个失败';
     if (viaCount) msg += '（' + viaCount + ' 个经节点拉取）';
     toast(msg, failed ? 'warn' : 'ok', 5000);
+  }
+
+  /* ================= 内核运行监控（日志 / 实时连接 / 流量） ================= */
+
+  /**
+   * 数据由原生侧 CoreApi.kt 代连 mihomo 控制接口后推过来：
+   *   logs    {"type":"info","payload":"[TCP] 1.2.3.4:5 --> a.com:80 match Domains using PROXY"}
+   *   traffic {"up":91,"down":942,"upTotal":184,"downTotal":942}
+   *   conns   {"downloadTotal":..,"uploadTotal":..,"memory":..,"connections":[...]}
+   * 页面源是 https，前端自己连 ws://127.0.0.1:9090 会被混合内容策略拦，所以必须走原生。
+   */
+  var mon = {
+    logs: [],
+    conns: null,
+    traffic: { up: 0, down: 0, upTotal: 0, downTotal: 0 },
+    level: 'info',
+    query: '',
+    watching: {},
+    down: false
+  };
+
+  var LOG_KEEP = 800;     // 内存里保留多少条
+  var LOG_DOM_MAX = 300;  // 界面上最多留多少行，再多就删最老的（上千行 DOM 会拖死 WebView）
+
+  function ctlPort() {
+    return Number(state.proxy && state.proxy.ctlPort) || 9090;
+  }
+
+  function coreRunning() {
+    return !!(state.proxy && state.proxy.running);
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function fmtRate(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B/s';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB/s';
+    return (n / 1048576).toFixed(2) + ' MB/s';
+  }
+
+  function logHit(it) {
+    if (!mon.query) return true;
+    return it.payload.toLowerCase().indexOf(mon.query) >= 0 || it.type.indexOf(mon.query) >= 0;
+  }
+
+  function logRowNode(it) {
+    var d = document.createElement('div');
+    var cls = it.type === 'error' ? 'lv-error'
+      : it.type === 'warning' ? 'lv-warn'
+      : it.type === 'debug' ? 'lv-debug' : 'lv-info';
+    d.className = 'log-row ' + cls;
+    d.textContent = it.payload;
+    return d;
+  }
+
+  function renderLogsAll() {
+    var box = $('#logList');
+    if (!box) return;
+    box.innerHTML = '';
+    var shown = mon.logs.filter(logHit).slice(-LOG_DOM_MAX);
+    if (!shown.length) {
+      box.innerHTML = '<div class="hint">还没有日志。开着代理时，这里会实时显示每条流量的走向。</div>';
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    shown.forEach(function (it) { frag.appendChild(logRowNode(it)); });
+    box.appendChild(frag);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function pushLog(raw) {
+    var it = { t: Date.now(), type: String(raw.type || 'info'), payload: String(raw.payload || '') };
+    mon.logs.push(it);
+    if (mon.logs.length > LOG_KEEP) mon.logs.shift();
+
+    var box = $('#logList');
+    if (!box || $('#sheetLog').hidden) return;
+    if (!logHit(it)) return;
+    // 强制显示提示行的占位先清掉，否则第一行日志会接在提示后面
+    var hint = box.querySelector('.hint');
+    if (hint) box.innerHTML = '';
+    var nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 48;
+    box.appendChild(logRowNode(it));
+    while (box.childElementCount > LOG_DOM_MAX) box.removeChild(box.firstElementChild);
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  function connRow(c) {
+    var m = c.metadata || {};
+    var host = m.host || m.sniffHost || '';
+    if (!host) host = (m.destinationIP || '—') + (m.destinationPort ? ':' + m.destinationPort : '');
+    var rule = c.rule ? (c.rule + (c.rulePayload ? ' ' + c.rulePayload : '')) : '—';
+    var chain = (c.chains || []).filter(function (x) { return !!x; }).join(' → ') || '—';
+    var size = fmtBytes((Number(c.download) || 0) + (Number(c.upload) || 0));
+    return (
+      '<div class="conn-row" data-conn="' + esc(c.id || '') + '">' +
+      '<div class="conn-main"><b>' + esc(host) + '</b><span>' + esc(rule) + '</span></div>' +
+      '<div class="conn-side"><b>' + size + '</b><span>' + esc(chain) + '</span></div>' +
+      '</div>'
+    );
+  }
+
+  /** 只刷新顶部那行摘要。traffic 每秒一帧，没必要为它重建整张连接列表 */
+  function renderConnSum() {
+    var sum = $('#connSum');
+    if (!sum) return;
+    var d = mon.conns || {};
+    var n = (d.connections || []).length;
+    sum.textContent = coreRunning()
+      ? (n + ' 条 · ↓' + fmtRate(mon.traffic.down) + ' ↑' + fmtRate(mon.traffic.up) +
+         ' · 累计 ↓' + fmtBytes(d.downloadTotal) + ' ↑' + fmtBytes(d.uploadTotal))
+      : '内核未运行';
+  }
+
+  function renderConns() {
+    var box = $('#connList');
+    if (!box) return;
+    var d = mon.conns || {};
+    var list = (d.connections || []).slice();
+    renderConnSum();
+    // 连接多的直接按流量降序，最占带宽的排前面
+    list.sort(function (a, b) {
+      return ((Number(b.download) || 0) + (Number(b.upload) || 0)) -
+             ((Number(a.download) || 0) + (Number(a.upload) || 0));
+    });
+    var show = list.slice(0, 150);
+    box.innerHTML = show.length
+      ? show.map(connRow).join('')
+      : '<div class="hint">暂无活动连接。手机上打开一个网页就会出现在这里。</div>';
+  }
+
+  /** 原生侧推上来的入口 */
+  window.__coreEvent = function (type, raw) {
+    var d;
+    try { d = JSON.parse(raw); } catch (e) { return; }
+    if (d && d.__down) {
+      if (!mon.down) {
+        mon.down = true;
+        toast('内核控制接口连不上，监控已停（重启代理后再试）', 'warn', 5000);
+      }
+      return;
+    }
+    mon.down = false;
+    if (type === 'logs') return pushLog(d);
+    if (type === 'traffic') {
+      mon.traffic = {
+        up: Number(d.up) || 0,
+        down: Number(d.down) || 0,
+        upTotal: Number(d.upTotal) || 0,
+        downTotal: Number(d.downTotal) || 0
+      };
+      renderConnSum();
+      return;
+    }
+    if (type === 'conns') {
+      mon.conns = d;
+      renderConns();
+    }
+  };
+
+  function setWatch(type, on) {
+    on = !!on;
+    if (!!mon.watching[type] === on) return;
+    mon.watching[type] = on;
+    if (on && !coreRunning()) { mon.watching[type] = false; return; }
+    var m = on ? 'core.watch' : 'core.unwatch';
+    var args = on ? { type: type, port: ctlPort(), level: mon.level } : { type: type };
+    Promise.resolve(call(m, args)).catch(function () {});
+  }
+
+  /** 面板一开就订阅、一关就退订，别让 WS 在后台空跑 */
+  function syncMon() {
+    var logSheet = $('#sheetLog');
+    var connSheet = $('#sheetConns');
+    var logOpen = !!(logSheet && !logSheet.hidden);
+    var connOpen = !!(connSheet && !connSheet.hidden);
+    setWatch('logs', logOpen);
+    setWatch('conns', connOpen);
+    setWatch('traffic', logOpen || connOpen);
+  }
+
+  function openMonLog() {
+    if (!coreRunning()) return toast('先开启代理，内核跑起来才有日志', 'err', 4000);
+    openSheet('sheetLog');
+    renderLogsAll();
+  }
+
+  function openMonConns() {
+    if (!coreRunning()) return toast('先开启代理，内核跑起来才有连接', 'err', 4000);
+    openSheet('sheetConns');
+    renderConns();
+  }
+
+  if ($('#btnOpenLog')) $('#btnOpenLog').addEventListener('click', openMonLog);
+  if ($('#btnOpenConns')) $('#btnOpenConns').addEventListener('click', openMonConns);
+
+  if ($('#logLevel')) {
+    $('#logLevel').addEventListener('change', function () {
+      mon.level = this.value || 'info';
+      // 换级别要重连（级别是 WS 的查询参数，服务端过滤，不是前端筛）
+      if (mon.watching.logs) {
+        mon.watching.logs = false;
+        setWatch('logs', true);
+      }
+      toast('日志级别已切到 ' + mon.level, 'ok', 2500);
+    });
+  }
+
+  if ($('#logSearch')) {
+    $('#logSearch').addEventListener('input', function () {
+      mon.query = (this.value || '').trim().toLowerCase();
+      renderLogsAll();
+    });
+  }
+
+  if ($('#btnLogClear')) {
+    $('#btnLogClear').addEventListener('click', function () {
+      mon.logs = [];
+      renderLogsAll();
+    });
+  }
+
+  // 点某条连接 = 断开它（mihomo 支持 DELETE /connections/{id}）
+  if ($('#connList')) {
+    $('#connList').addEventListener('click', async function (e) {
+      var row = e.target.closest('[data-conn]');
+      if (!row) return;
+      var id = row.dataset.conn;
+      if (!id) return;
+      var r = await call('core.close', { port: ctlPort(), id: id });
+      toast(r && r.ok ? '已断开这条连接' : '断开失败：' + ((r && r.error) || '未知'), r && r.ok ? 'ok' : 'err');
+      if (r && r.ok) row.remove();
+    });
   }
 
   /* ================= 体检 ================= */
@@ -1191,8 +1533,14 @@
 
   /* ================= 交互 ================= */
 
-  function openSheet(id) { $('#' + id).hidden = false; }
-  function closeSheets() { $$('.sheet').forEach(function (s) { s.hidden = true; }); }
+  function openSheet(id) {
+    $('#' + id).hidden = false;
+    syncMon();
+  }
+  function closeSheets() {
+    $$('.sheet').forEach(function (s) { s.hidden = true; });
+    if (typeof syncMon === 'function') syncMon();
+  }
 
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-close]') || e.target.classList.contains('sheet-mask')) {

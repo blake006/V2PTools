@@ -23,6 +23,8 @@
 | 系统代理 | ✅ 两种方式 | 见下方「代理的两种模式」 |
 | 6 态代理状态显示 | ✅ 简化版 | 顶部状态徽标 |
 | 自定义站点（强制走节点） | ✅ | 设置页填写域名，规则排在 CN 直连之前 |
+| 内核日志 / 实时连接 | ✅ | 读内核控制口，看每条流量命中哪条规则、走了哪条链 |
+| 订阅流量与到期 | ✅ | 解析 `subscription-userinfo`，机场不返回则整块隐藏 |
 
 ---
 
@@ -133,6 +135,7 @@ app/src/main/
 │   ├── ProxyService.kt     前台服务：持有内核进程，继承 VpnService
 │   ├── MihomoCore.kt       内核二进制解析、配置落盘、启停、状态
 │   ├── Probe.kt            延迟/抖动/速度/出口IP/DNSBL（走指定端口）
+│   ├── CoreApi.kt          内核控制接口：日志/流量/连接快照（原生代连 WS）
 │   ├── LibcoreBridge.kt    VPN 适配（反射，可选依赖）
 │   └── Store.kt            SharedPreferences KV
 ├── assets/
@@ -229,6 +232,29 @@ node scripts/test-web-bundle.js
 - DNSBL 用 DoH，部分网络环境下可能查不通，此时该节点记为「未查」而非「干净」
 
 ## 更新记录
+
+### 1.3.0
+
+开始把同类客户端里被验证过的「观测能力」搬进来，全部只读，不改分流逻辑。
+
+- **内核运行监控**：原生侧新增 `CoreApi.kt`，用 OkHttp 连内核控制口（`127.0.0.1:9090`）的
+  `/logs`、`/traffic`、`/connections`，再把原帧推给 WebView。
+  为什么不让前端直连：页面源是 `https://appassets.androidplatform.net`，属于安全上下文，
+  前端连 `ws://127.0.0.1:9090` 会被混合内容策略拦掉；放开
+  `MIXED_CONTENT_ALWAYS_ALLOW` 等于给整个界面松绑，不划算。
+- **内核日志页**：级别切换（info/warning/error/debug）、关键字过滤、一键清空。
+  这是本轮排查最有用的东西——之前只能 `adb shell run-as ... cat core.log`。
+- **实时连接面板**：每条连接显示目标主机、**命中的规则**、出口链、上下行流量，按流量降序；
+  点某一条会 `DELETE /connections/{id}` 断开它。顶部显示实时速率与累计流量。
+- **订阅流量与到期**：`SubFetch` 现在把 `subscription-userinfo`、
+  `profile-update-interval`、`content-disposition` 三个响应头一起带回来，
+  订阅卡片显示已用/总量进度条与到期日；机场不返回时整块不显示，不造假数据。
+- **订阅更新差异**：更新后报「新增 N 个，订阅里少了 M 个」。减少的**不自动删除**——
+  旧节点可能已被测过、甚至正在当出口，静默删掉风险更大。
+- 渲染节流：日志最多保留 300 行 DOM（内存里 800 条），连接列表最多 150 条，
+  `traffic` 帧只刷新顶部摘要行，不重建列表。
+- 测试：`test-web-boot.js` 增至 31 项，新增监控订阅/退订、日志帧、连接帧、流量帧、
+  `subscription-userinfo` 解析共 9 条；两处关键逻辑做过反向验证（去掉必红）。
 
 ### 1.2.2
 

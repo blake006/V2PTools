@@ -161,6 +161,15 @@
     </div>
 
     <div class="group">
+      <div class="group-title">运行监控</div>
+      <div class="row2">
+        <button class="btn" id="btnOpenLog">内核日志</button>
+        <button class="btn" id="btnOpenConns">实时连接</button>
+      </div>
+      <div class="hint" id="monHint">内核在跑时可用：日志能看到每条流量命中了哪条规则，连接面板能看实时速率</div>
+    </div>
+
+    <div class="group">
       <div class="group-title">体检</div>
       <div class="row2">
         <button class="btn" id="btnQuickTest">仅测延迟</button>
@@ -226,6 +235,35 @@
       <button class="btn" id="btnNodeTest">单测</button>
       <button class="btn primary" id="btnNodeUse">设为出口</button>
     </div>
+  </div>
+</div>
+
+<!-- ============ 弹层：内核日志 ============ -->
+<div class="sheet" id="sheetLog" hidden>
+  <div class="sheet-mask" data-close></div>
+  <div class="sheet-body">
+    <div class="sheet-head"><b>内核日志</b><button class="x" data-close>×</button></div>
+    <div class="log-bar">
+      <select id="logLevel">
+        <option value="info">info</option>
+        <option value="warning">warning</option>
+        <option value="error">error</option>
+        <option value="debug">debug（很吵）</option>
+      </select>
+      <input id="logSearch" type="search" placeholder="过滤关键字，如 502 / ajeyam" autocomplete="off" />
+      <button class="mini" id="btnLogClear">清空</button>
+    </div>
+    <div class="log-list" id="logList"></div>
+  </div>
+</div>
+
+<!-- ============ 弹层：实时连接 ============ -->
+<div class="sheet" id="sheetConns" hidden>
+  <div class="sheet-mask" data-close></div>
+  <div class="sheet-body">
+    <div class="sheet-head"><b>实时连接</b><button class="x" data-close>×</button></div>
+    <div class="conn-sum" id="connSum">暂无数据</div>
+    <div class="conn-list" id="connList"></div>
   </div>
 </div>
 

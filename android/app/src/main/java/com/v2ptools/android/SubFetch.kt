@@ -35,7 +35,13 @@ object SubFetch {
         val text: String?,
         val error: String?,
         val kind: String = "",
-        val code: Int = 0
+        val code: Int = 0,
+        /** subscription-userinfo 原始值，前端解析。机场不返回时为空串 */
+        val userinfo: String = "",
+        /** profile-update-interval（小时），0 表示没给 */
+        val interval: Int = 0,
+        /** content-disposition，用来取订阅名（很多机场会把节点名前缀放这里） */
+        val disposition: String = ""
     )
 
     /**
@@ -54,11 +60,7 @@ object SubFetch {
         if (proxyPort > 0) {
             val r = attempt(url, proxyPort, timeout, 0)
             if (r.ok) {
-                return JSONObject()
-                    .put("ok", true)
-                    .put("text", r.text)
-                    .put("bytes", r.text?.length ?: 0)
-                    .put("via", "127.0.0.1:$proxyPort")
+                return okJson(r).put("via", "127.0.0.1:$proxyPort")
             }
             errors.add("代理 127.0.0.1:$proxyPort：${r.error}")
             lastKind = r.kind
@@ -69,11 +71,7 @@ object SubFetch {
         for (i in UAS.indices) {
             val r = attempt(url, 0, timeout, i)
             if (r.ok) {
-                return JSONObject()
-                    .put("ok", true)
-                    .put("text", r.text)
-                    .put("bytes", r.text?.length ?: 0)
-                    .put("via", "直连")
+                return okJson(r).put("via", "直连")
             }
             errors.add("直连：${r.error}")
             if (lastKind.isEmpty()) {
@@ -95,6 +93,15 @@ object SubFetch {
             .put("kind", lastKind)
             .put("code", lastCode)
     }
+
+    /** 成功返回统一结构：正文 + 三个头。订阅流量/到期/更新间隔都只在这里能拿到 */
+    private fun okJson(r: Result): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("text", r.text)
+        .put("bytes", r.text?.length ?: 0)
+        .put("userinfo", r.userinfo)
+        .put("interval", r.interval)
+        .put("disposition", r.disposition)
 
     private fun attempt(url: String, proxyPort: Int, timeoutMs: Int, uaIndex: Int): Result {
         var current = url
@@ -124,9 +131,14 @@ object SubFetch {
                     return Result(false, null, "HTTP $code", "http", code)
                 }
                 val text = readLimited(conn.inputStream)?.let { decode(it) }
+                // 头必须在 disconnect 之前取，断开后就读不到了
+                val userinfo = conn.getHeaderField("subscription-userinfo") ?: ""
+                val interval = conn.getHeaderField("profile-update-interval")
+                    ?.trim()?.toIntOrNull() ?: 0
+                val disposition = conn.getHeaderField("content-disposition") ?: ""
                 conn.disconnect()
                 if (text.isNullOrBlank()) return Result(false, null, "内容为空", "empty")
-                return Result(true, text, null)
+                return Result(true, text, null, userinfo = userinfo, interval = interval, disposition = disposition)
             } catch (e: Exception) {
                 try {
                     conn.disconnect()
