@@ -106,8 +106,30 @@ jobs:
           npm i --no-save jsdom@24 --no-audit --no-fund
           node android/scripts/test-web-boot.js
 
+      # 每次 runner 生成的默认 debug keystore 都不同，会导致「每次都得先卸载」。
+      # 这里把 keystore 缓存住，之后的 dev 包签名一致，可以直接覆盖安装。
+      - name: 复用固定 dev 签名（缓存）
+        uses: actions/cache@v4
+        with:
+          path: android/keystore/v2ptools.p12
+          key: v2ptools-dev-keystore-v1
+
+      - name: 没有就生成一个（首次）
+        run: |
+          if [ ! -f android/keystore/v2ptools.p12 ]; then
+            mkdir -p android/keystore
+            keytool -genkeypair -v -keystore android/keystore/v2ptools.p12 -storetype PKCS12 \
+              -storepass v2ptools -keypass v2ptools -alias v2ptools \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=V2PTools Dev, O=V2PTools"
+          fi
+          ls -l android/keystore/v2ptools.p12
+
       - name: 编译 Debug APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: v2ptools
+          ANDROID_KEY_ALIAS: v2ptools
+          ANDROID_KEY_PASSWORD: v2ptools
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: 收集产物
