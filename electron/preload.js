@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
   restore: () => ipcRenderer.invoke('data:restore'),
   resetAll: () => ipcRenderer.invoke('data:reset'),
   relaunchElevated: () => ipcRenderer.invoke('app:relaunch-elevated'),
+  autostartStatus: () => ipcRenderer.invoke('app:autostart-status'),
   proxyDisable: () => ipcRenderer.invoke('proxy:disable'),
   proxyCheck: () => ipcRenderer.invoke('proxy:check'),
   // 托盘菜单「开启/关闭系统代理」→ 交给渲染层复用同一套逻辑

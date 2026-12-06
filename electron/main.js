@@ -16,6 +16,7 @@ const { Gateway, DEFAULT_PORT, ROUTE_MODES } = require('./lib/gateway');
 const { fetchExitIP, requestThrough, PROXY_CHECK_IP_URLS, DIRECT_CHECK_IP_URLS, DOMESTIC_CHECK_IP_URLS } = require('./lib/tester');
 const { detectConflicts } = require('./lib/netcheck');
 const netGuard = require('./lib/netGuard');
+const autostart = require('./lib/autostart');
 const { buildSingBox } = require('./lib/exporters');
 const QRCode = require('qrcode');
 const { deriveProxyState, pickRouteMode, STATE_TEXT } = require('./lib/proxyState');
@@ -1154,6 +1155,35 @@ async function runStartupGuard() {
   bootLog('开机网络体检耗时 ' + (Date.now() - __t0) + 'ms');
 }
 
+/**
+ * 开机自启（最高权限计划任务）。
+ *
+ * Run 键只能以标准用户启动，而 TUN 要建虚拟网卡必须管理员 —— 这就是「TUN 能开，
+ * 重启后开不起来」的根因。这里改成计划任务 + HighestAvailable，登录后静默提权启动。
+ *
+ * 非提权实例改不了任务，只记录原因，不阻塞启动；
+ * 换版本目录后旧任务指向旧 exe，所以每次启动都要对齐一次（幂等，参数一致时不动注册表）。
+ */
+async function ensureAutoStart(force = false) {
+  try {
+    const s = (store && store.read('settings.json')) || {};
+    if (!force && s.autoStart === false) return { ok: false, skipped: true, reason: '用户已关闭开机自启' };
+    const elevated = await isElevated();
+    const r = await autostart.ensure({ exePath: process.execPath, elevated, delaySeconds: 20 });
+    if (r.ok && r.changed) {
+      bootLog((r.created ? '已注册开机自启：' : '已更新开机自启指向：') + process.execPath);
+    } else if (!r.ok && !r.skipped) {
+      bootLog('注册开机自启失败: ' + (r.error || ''));
+    } else if (r.skipped && !elevated) {
+      bootLog('开机自启未更新：' + (r.reason || '需要管理员权限'));
+    }
+    return r;
+  } catch (e) {
+    bootLog('开机自启处理异常: ' + e.message);
+    return { ok: false, error: e.message };
+  }
+}
+
 app.whenReady().then(async () => {
   if (!gotLock) return; // 第二个实例已经在 second-instance 里处理完，不再初始化内核
   bootLog('whenReady 触发');
@@ -1180,6 +1210,11 @@ app.whenReady().then(async () => {
       if (!r.ok && !r.skipped) bootLog('安装开机守护失败: ' + (r.error || ''));
     })
     .catch(() => {});
+
+  // 自启任务要等 store 就绪；异步跑，不挡首屏（schtasks 实测量到 0.2~0.6s）
+  setTimeout(() => {
+    ensureAutoStart().catch(() => {});
+  }, 1500);
 
   gateway = new Gateway({
     corePath: resolveCorePath(),
@@ -1819,14 +1854,30 @@ ipcMain.handle('app:relaunch-elevated', async () => {
   const exe = process.execPath;
   const args = process.argv.slice(1).filter((a) => a && !a.startsWith('--'));
   const argStr = args.map((a) => `'${String(a).replace(/'/g, "''")}'`).join(' ');
-  const cmd = args.length
+  const inner = args.length
     ? `Start-Process -FilePath '${exe}' -ArgumentList ${argStr} -Verb RunAs`
     : `Start-Process -FilePath '${exe}' -Verb RunAs`;
-  await new Promise((resolve) => {
-    execFile('powershell', ['-NoProfile', '-Command', cmd], { timeout: 12000, windowsHide: true }, () => resolve());
+  // UAC 被取消时 Start-Process 会抛错。以前的写法把错误整个吞掉、还无条件 app.quit()，
+  // 结果就是「点了 TUN，程序直接消失，也没人告诉用户为什么」。这里必须区分成败：
+  // 失败就留在当前实例（系统代理仍在，不会断网），把原因回给渲染层去提示。
+  const cmd =
+    `$ErrorActionPreference='Stop'; ` +
+    `try { ${inner} -ErrorAction Stop | Out-Null; exit 0 } ` +
+    `catch { [Console]::Error.WriteLine($_.Exception.Message); exit 3 }`;
+  const res = await new Promise((resolve) => {
+    execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', cmd],
+      { timeout: 30000, windowsHide: true },
+      (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stderr: String(stderr || '') })
+    );
   });
+  if (res.code !== 0) {
+    const msg = res.stderr.trim().split(/\r?\n/).filter(Boolean).pop() || '提权启动被取消或失败';
+    return { ok: false, error: msg };
+  }
   quitting = true;
-  app.quit();
+  setTimeout(() => app.quit(), 300);
   return { ok: true };
 });
 
@@ -1835,11 +1886,17 @@ ipcMain.handle('proxy:enable', async (e, nodeId, mode) => {
   // （以前这里直接拒绝，用户体检到一半想开代理只能干等）
   try {
     const st = await enableSystemProxy(nodeId, mode === 'tun' ? 'tun' : 'system');
+    // TUN 成功即说明当前是提权实例，正好把自启任务对齐到当前版本目录：
+    // 否则换版本后旧任务还指着旧 exe，重启跑的是上一版
+    if (mode === 'tun' && st && !st.error) ensureAutoStart().catch(() => {});
     return st;
   } catch (err) {
     return { error: err.message };
   }
 });
+
+/** 自启任务只读状态（诊断 / 设置页展示用） */
+ipcMain.handle('app:autostart-status', () => autostart.status().catch(() => ({ installed: false })));
 
 /**
  * 链路自检：分别用「本机代理端口」和「直连」查一次出口 IP。

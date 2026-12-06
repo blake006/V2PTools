@@ -2384,7 +2384,17 @@ async function startTunMode() {
       const ok = confirm('TUN 模式需要管理员权限：\n\n' + reasons.join('\n') + '\n\n是否以管理员身份重启 V2PTools？');
       if (ok) {
         toast('正在以管理员身份重启…');
-        await window.api.relaunchElevated();
+        // 提权失败（UAC 被取消 / 被策略拦下）以前会静默无响应甚至整个程序退出，
+        // 现在明确回退：保持当前模式，并给一条「改用系统代理」的退路
+        const r = await window.api.relaunchElevated().catch((e) => ({ ok: false, error: e.message }));
+        if (!r || !r.ok) {
+          toast('提权启动失败：' + ((r && r.error) || '未知原因') + '（当前模式保持不变）', 'err', 8000);
+          if (confirm('提权没有成功。是否改用「系统代理」继续上网？')) {
+            return enableSystemProxyById(id, 'system');
+          }
+        }
+        setStatus('');
+        return;
       } else if (confirm('不提权的话也可以直接用「系统代理」。是否现在改用系统代理？')) {
         return enableSystemProxyById(id, 'system');
       }

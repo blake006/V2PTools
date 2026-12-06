@@ -60,7 +60,7 @@ function dnsPolicyKeys(raw) {
   return bare ? [bare, '+.' + bare] : [];
 }
 
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
@@ -121,6 +121,41 @@ function tcpAlive(port, timeout = 800, host = '127.0.0.1') {
     sock.once('error', () => done(false));
   });
 }
+
+/**
+ * 修复被系统标成「已禁用」的 TUN 虚拟网卡（本机实测踩到过）。
+ *
+ * 场景：内核被强杀 / 掉电 / 关机流程被打断后，wintun 适配器可能停在 Disabled。
+ * 下次以 TUN 启动时 mihomo 只会尝试 attach、不会去启用它，结果是
+ * 「界面显示 TUN 已开，实际流量全走直连」—— 这正是「重启后 TUN 起不来」的一大来源。
+ *
+ * 只有提权实例能启用网卡；非提权时 Enable-NetAdapter 会失败，这里只回报原因不抛错，
+ * 由上层决定是否提示用户。
+ */
+function reviveTunAdapter(name = 'V2PTools') {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve({ ok: true, detail: 'skipped' });
+    const ps = [
+      `$a = Get-NetAdapter -Name '${name}' -ErrorAction SilentlyContinue`,
+      `if (-not $a) { 'absent'; exit 0 }`,
+      `if ($a.Status -ne 'Disabled') { 'status=' + $a.Status; exit 0 }`,
+      `try { Enable-NetAdapter -Name '${name}' -Confirm:$false -ErrorAction Stop } catch { 'enable-failed: ' + $_.Exception.Message; exit 0 }`,
+      `Start-Sleep -Milliseconds 900`,
+      `$b = Get-NetAdapter -Name '${name}' -ErrorAction SilentlyContinue`,
+      `if ($b -and $b.Status -ne 'Disabled') { 'revived' } else { 'still-disabled' }`,
+    ].join('; ');
+    execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', ps],
+      { timeout: 20000, windowsHide: true },
+      (err, stdout) => {
+        const out = String(stdout || '').trim();
+        resolve({ ok: /^(revived|absent)$|status=Up/.test(out), detail: out || (err ? err.message : '') });
+      }
+    );
+  });
+}
+
 
 /** 优先使用期望端口，被占用则向后找可用端口 */
 async function pickPort(preferred) {
@@ -404,6 +439,15 @@ class Gateway {
     this.tunMode = !!opts.tun;
     this.lastError = '';
     this.degraded = false;
+
+    // TUN 模式：先把可能被系统禁用的虚拟网卡拉起来。强杀/掉电后 wintun 适配器会停在
+    // Disabled，内核只会 attach 失败，表现为「界面显示 TUN 已开、实际全走直连」。
+    if (this.tunMode) {
+      const tun = await reviveTunAdapter();
+      if (tun.detail && tun.detail !== 'absent' && tun.detail !== 'status=Up') {
+        this.onLog('TUN 网卡自检：' + tun.detail);
+      }
+    }
 
     const cfg = this.buildConfig(node, port, ctlPort, { routeMode: this.routeMode, tun: this.tunMode });
     fs.mkdirSync(this.dataDir, { recursive: true });
