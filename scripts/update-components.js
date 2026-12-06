@@ -148,9 +148,27 @@ function updateCore(version) {
 
 function updateRules() {
   const before = RULE_FILES.map((f) => ({ f, n: fs.existsSync(path.join(RULES_DIR, f)) ? countEntries(path.join(RULES_DIR, f)) : 0 }));
+  // 先留底再覆盖：fetch-rules 是直接写文件的，校验不通过时要能原样退回去，
+  // 否则用户会拿到一份「已替换但没通过守卫」的规则跑打包。
+  const backups = [];
+  for (const f of RULE_FILES) {
+    const src = path.join(RULES_DIR, f);
+    if (!fs.existsSync(src)) continue;
+    const bak = `${src}.bak`;
+    fs.copyFileSync(src, bak);
+    backups.push({ src, bak });
+  }
+  const rollback = (why) => {
+    for (const b of backups) {
+      try {
+        fs.copyFileSync(b.bak, b.src);
+      } catch (e) {}
+    }
+    console.error('已回滚规则文件：' + why);
+  };
   const r = sh(process.execPath, [path.join(__dirname, 'fetch-rules.js')], { stdio: 'inherit' });
   if (r.code !== 0) {
-    console.error('规则拉取失败');
+    rollback('规则拉取失败');
     process.exit(1);
   }
   console.log('条目数变化：');
@@ -163,8 +181,16 @@ function updateRules() {
     console.log(`  ${b.f}: ${b.n} → ${n} (${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%)${flag}`);
   }
   if (warn) console.log('提示：确认后再打包；规则格式已由 fetch-rules 内部 validatePayload 自检。');
+  if (!verifyCustomRules()) {
+    rollback('自定义站点规则守卫未通过');
+    process.exit(1);
+  }
+  for (const b of backups) {
+    try {
+      fs.unlinkSync(b.bak);
+    } catch (e) {}
+  }
   console.log('规则已更新：assets/rules/*.yaml（打包时进 resources/rules）');
-  if (!verifyCustomRules()) process.exit(1);
 }
 
 /**
@@ -198,6 +224,12 @@ function verifyCustomRules() {
   const { Gateway } = require(path.join(ROOT, 'electron', 'lib', 'gateway.js'));
   const g = new Gateway({ dataDir, rulesDir: RULES_DIR });
   const routeMode = settings.routeMode || 'bypass-cn';
+  // 全局模式下所有流量都走节点，自定义站点「要排在 RULE-SET 之前」根本无从谈起，
+  // 拿分流的判据去校验全局必然误报，这里直接跳过。
+  if (routeMode === 'global') {
+    console.log('\n自定义规则校验：跳过（当前分流模式为全局，所有流量都走节点，自定义规则无需单独排序）');
+    return true;
+  }
   const routing = g.buildRouting(routeMode);
   const firstRuleSet = routing.rules.findIndex((x) => /^RULE-SET,/.test(x));
   let ok = true;
