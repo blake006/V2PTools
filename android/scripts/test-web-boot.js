@@ -94,6 +94,33 @@ w.setTimeout(() => {
 
     click('#btnTheme');
     ok('主题切换不抛错', errors.length === 0, errors.join(' | '));
+
+    // ---- 1.2.2 回归：空态占位被 innerHTML 吃掉 ----
+    // 有节点时 renderList 用 box.innerHTML 整体重写，会连 #empty 一起销毁。
+    // 旧代码下一次渲染再 $('#empty') 得到 null，`empty.hidden = true` 抛
+    // "Cannot set properties of null (setting 'hidden')"，而这个异常在 renderAll 里，
+    // 会被 importSubscription 的 catch 吞成「订阅解析失败：Cannot set properties of null」——
+    // 节点其实已经加进去了，用户以为订阅坏了。这里连导两次，第二次必然踩到。
+    click('#btnImport');
+    const tabBulk = doc.querySelector('#importTabs .tab[data-tab="bulk"]');
+    tabBulk.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    const bulk = doc.querySelector('#bulkText');
+    bulk.value = 'ss://YWVzLTEyOC1nY206cGFzcw@1.2.3.4:8388#HK-01';
+    click('#btnBulkAdd');
+    bulk.value = 'trojan://pw@5.6.7.8:443?sni=a.com#JP-02';
+    click('#btnBulkAdd');
+    ok('连续两次导入不抛 null 异常', errors.length === 0, errors.join(' | '));
+    ok('#empty 仍留在 DOM 里（没被 innerHTML 吃掉）', !!doc.querySelector('#empty'));
+    ok('列表已渲染出节点卡片', /HK-01|JP-02/.test((doc.querySelector('#list') || {}).innerHTML || ''));
+
+    // ---- 1.2.2 新增：扫码导入入口 ----
+    click('#btnImport');
+    const tabScan = doc.querySelector('#importTabs .tab[data-tab="scan"]');
+    ok('导入面板有「扫码」标签', !!tabScan);
+    tabScan.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    const scanPane = doc.querySelector('.tabpane[data-pane="scan"]');
+    ok('扫码面板能切出来', !!scanPane && scanPane.hidden === false);
+    ok('扫码按钮存在', !!doc.querySelector('#btnScanQr'));
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

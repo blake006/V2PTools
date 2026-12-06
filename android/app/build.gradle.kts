@@ -11,8 +11,8 @@ android {
         applicationId = "com.v2ptools.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.2.1"
+        versionCode = 19
+        versionName = "1.2.2"
     }
 
     // 固定签名：CI 每次重建的 debug keystore 都不同，会导致「包冲突、无法覆盖安装」。
@@ -67,6 +67,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 扫码导入：CaptureActivity + zxing core（纯离线解码，不依赖 Google 服务）
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // 可选：libcore.aar（旧方案，保留兼容）
     val libcoreAar = file("libs/libcore.aar")

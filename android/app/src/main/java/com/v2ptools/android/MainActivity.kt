@@ -15,6 +15,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
@@ -42,7 +44,24 @@ class MainActivity : AppCompatActivity() {
     private val statusPool = Executors.newSingleThreadExecutor()
 
     private var pendingImportCb: String? = null
+    private var pendingScanCb: String? = null
     private var pendingVpn: JSONObject? = null
+
+    /**
+     * 扫码导入：zxing 的 CaptureActivity 自带取景/对焦/权限申请，识别到内容回传原文。
+     * 相机在 CaptureActivity 内部申请，这里不需要再走 CAMERA 权限 launcher。
+     */
+    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val cb = pendingScanCb
+        pendingScanCb = null
+        if (cb == null) return@registerForActivityResult
+        val contents = result.contents
+        if (contents.isNullOrEmpty()) {
+            reply(cb, JSONObject().put("ok", false).put("canceled", true))
+        } else {
+            reply(cb, JSONObject().put("ok", true).put("text", contents))
+        }
+    }
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val cb = pendingImportCb
@@ -342,6 +361,26 @@ class MainActivity : AppCompatActivity() {
                     }
                     startService(i)
                     return JSONObject().put("ok", true)
+                }
+                "scan.qr" -> {
+                    if (pendingScanCb != null) {
+                        return JSONObject().put("ok", false).put("error", "上次扫码还没结束")
+                    }
+                    pendingScanCb = cb
+                    runOnUiThread {
+                        val opts = ScanOptions()
+                            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setPrompt("对准节点二维码")
+                            .setBeepEnabled(false)
+                            .setOrientationLocked(false)
+                        try {
+                            scanLauncher.launch(opts)
+                        } catch (e: Exception) {
+                            pendingScanCb = null
+                            reply(cb, JSONObject().put("ok", false).put("error", "无法打开相机：" + (e.message ?: "")))
+                        }
+                    }
+                    return null
                 }
                 "file.pick" -> {
                     pendingImportCb = cb

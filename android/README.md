@@ -223,6 +223,24 @@ node scripts/test-web-bundle.js
 
 ## 更新记录
 
+### 1.2.2
+
+- 修「导入订阅」误报 `订阅解析失败：Cannot set properties of null (setting 'hidden')`：
+  `renderList()` 用 `box.innerHTML` 整体重写列表时会连空态占位 `#empty` 一起销毁，
+  下一次渲染 `$('#empty')` 拿到 `null`，`empty.hidden = true` 抛异常，
+  该异常在 `renderAll()` 里被 `importSubscription()` 的 catch 吞掉 ——
+  **节点其实已经导入成功，只是提示成了订阅解析失败**。
+  现在每次渲染先把 `#empty` 摘出来、渲染完放回去，真丢了就重建（含 tips 文案）
+- 修节点探针「开局假 502」：内核就绪顺序是 `9090 控制器 → mixed/listener → 2MB 规则集加载`，
+  `waitCoreReady()` 只看进程存活，探针抢在窗口内会被内核回 `HTTP 502`，单节点一次采样直接判死。
+  现在新起内核后先 `warmListeners()` 用第一个节点端口打真实请求焐热（最多 10 次 × 250ms），
+  且 `testOne()` 对 `502/504` 额外重试一次（连接超时/拒绝不重试，避免节点多时耗时翻倍）
+- 新增**扫码导入**：导入面板多一个「扫码」页签，原生用 `zxing-android-embedded` 的 `CaptureActivity`
+  取景识别，扫到 `ss:// vmess:// vless:// trojan://` 链接直接加入；扫到整段订阅内容则放进
+  「批量链接」等用户确认。新增 `CAMERA` 权限声明，`test-web-boot.js` 覆盖入口
+- `test-web-boot.js` 增加 6 条回归：连续两次导入不抛 null、`#empty` 仍在 DOM、卡片已渲染、扫码页签可切换
+  （已做反向验证：把 `takeEmpty` 还原成旧逻辑，测试必红且报错文案与用户截图逐字一致）
+
 ### 1.2.1（修 1.2.0 发出去的界面故障）
 
 - 修 `fillSettings()` 里被写坏的 `var btn = $('#btnTheme')`：它在 boot 阶段抛 `ReferenceError`，

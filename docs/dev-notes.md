@@ -273,3 +273,56 @@ prerelease（tag `android-dev`），**不碰正式 Release**；不读签名 secr
 新增 `scripts/test-web-boot.js` 用 jsdom 真跑界面（已做过反向验证：把 bug 还回去，测试必须红）。
 **结论：改前端 JS 之后，必须跑 test-web-boot，不能只看 node --check。**
 
+
+---
+
+## 七、安卓 1.2.2：两个"看起来像节点挂了"的假故障
+
+**① 导入订阅报 `Cannot set properties of null (setting 'hidden')`**
+
+`renderList()` 有节点时走 `box.innerHTML = parts.join('')`，而空态占位 `#empty` 也在这块
+`#list` 里，一起被销毁。下一次 `renderAll()` 再 `$('#empty')` 得到 `null`，
+`empty.hidden = true` 抛 TypeError；这个异常发生在 `renderAll()` 内部，
+被 `importSubscription()` 的 try/catch 捕获，于是提示成「订阅解析失败：…」——
+**节点其实已经成功入库**，用户以为订阅坏了、反复重试。
+
+修法：`takeEmpty()` 每次渲染先把 `#empty` 从父节点摘下、渲染完 `appendChild` 放回；
+真丢了（比如旧版本遗留状态）就动态重建，tips 文案一并补回。
+反向验证：还原成 `var empty = $('#empty')` 后，`test-web-boot` 立刻红，
+报错文案与用户截图逐字一致 —— 这条回归用例是有效的。
+
+**② 逐节点探针 502，但主代理 7890 正常**
+
+真机实测（节点 `fontaine.ajeyam.org:8100`，vless + xhttp）：
+
+| 场景 | 结果 |
+|---|---|
+| 手机上手工起同一内核 + 同一 config，打 20000 | 204 ×10/10 |
+| 内核稳定后由 adb forward 打 20000 | 204 ×10/10 |
+| 点「全面体检」瞬间开始每 0.9s 采样 | 0.9s=502、1.8s=204、2.7s=502、3.6s 起全 204 |
+
+内核日志给出的就绪顺序：
+
+```
+RESTful API listening at: 127.0.0.1:9090        ← waitCoreReady 看的是这个
+Mixed(http+socks)[probe-0] proxy listening at: 127.0.0.1:20000   ← 晚一步
+Start initial provider cn-domain                 ← 2MB 规则集最后加载
+```
+
+所以 502 不是节点问题，是**探针抢在内核启动窗口里**：`waitCoreReady()` 只判 `core.status().running`
+（进程存活），而 listener 与规则集还在加载，此时请求进来内核自己拨号失败 → 返回 502 →
+单节点只采一次 → 直接判「节点失效 / 被墙 / 参数不符」。
+
+修法：`ensureCore()` 新起内核后 `warmListeners()`（用第一个节点端口打真实请求，最多 10×250ms）；
+`testOne()` 对 `502/504` 重试一次（连接超时/拒绝不重试）。复用的内核（sig 未变）不预热，不影响二次体检速度。
+
+**③ 顺带发现的孤儿内核坑**
+
+App 被杀后 `libmihomo.so` 子进程会变孤儿继续占 `7890/9090/20000`，
+`MihomoCore.stop()` 此时 `process == null` 什么也不做，新内核三个端口全部
+`bind: address already in use`（真机日志实测到两组），新配置静默不生效、一直在跑旧实例。
+1.2.2 尚未处理（当前靠 `warmListeners` 之后的状态判断兜底），下一版应在
+`start()` 前按 `/proc` 扫本 uid 残留并清理，再用端口归属校验确认是新 pid 绑上的。
+
+**扫码导入**：`zxing-android-embedded:4.3.0`，`MainActivity` 用 `registerForActivityResult(ScanContract())`，
+桥接方法 `scan.qr`（返回 `{ok,text}` 或 `{ok:false,canceled:true}`），前端「导入 → 扫码」页签直接复用 `parseAndAdd`。

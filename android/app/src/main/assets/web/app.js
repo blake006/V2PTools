@@ -302,10 +302,37 @@
    * 之前是一次性 innerHTML 全部节点，节点上千时字符串拼接 + 布局就够卡死一次，
    * 检测过程中还会每 3 个节点整体重建，内存直接被抬上去。
    */
+  /**
+   * #empty 是空态占位，和节点卡片同在 #list 里。
+   * 有节点时 renderList 用 box.innerHTML 整体重写，会把 #empty 一起销毁；
+   * 下一次渲染再 $('#empty') 就是 null，`empty.hidden = true` 直接抛
+   * "Cannot set properties of null (setting 'hidden')"。
+   * 这个异常发生在 renderAll 里，会被 importSubscription 的 catch 吞掉，
+   * 界面上就成了「订阅解析失败：Cannot set properties of null」——节点其实已经加进去了。
+   * 所以每次渲染先把 #empty 摘出来，渲染完再放回去；真丢了就重建一个。
+   */
+  function takeEmpty() {
+    var empty = $('#empty');
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.id = 'empty';
+      empty.innerHTML =
+        '<p>还没有节点</p><span>点下方「导入」添加代理</span>' +
+        '<div class="empty-tips"><div class="et-title">第一次用、手上还没有可用代理？</div>' +
+        '<div>· 本机开着 Clash / v2rayN 等客户端：先「开启代理」，再导入订阅</div>' +
+        '<div>· 手机上能打开订阅：把订阅内容整段复制，粘到「批量链接」里导入</div>' +
+        '<div>· 手上只有一条节点链接：用「单条」先加一个，测通后就能用它拉订阅</div></div>';
+      return empty;
+    }
+    if (empty.parentNode) empty.parentNode.removeChild(empty);
+    return empty;
+  }
+
   function renderList(keepLimit) {
     var list = sortedNodes();
     var box = $('#list');
-    var empty = $('#empty');
+    var empty = takeEmpty();
 
     if (!list.length) {
       box.innerHTML = '';
@@ -317,8 +344,6 @@
         : '点下方「导入」添加代理';
       return;
     }
-    empty.hidden = true;
-
     if (!keepLimit) state.renderLimit = PAGE_SIZE;
     var limit = Math.min(list.length, Math.max(PAGE_SIZE, state.renderLimit || PAGE_SIZE));
     state.listTotal = list.length;
@@ -329,6 +354,8 @@
       parts.push('<button class="btn btn-ghost" id="btnMoreNodes" style="margin:12px auto;display:block">显示更多（还有 ' + (list.length - limit) + ' 个）</button>');
     }
     box.innerHTML = parts.join('');
+    box.appendChild(empty);
+    empty.hidden = true;
 
     var more = $('#btnMoreNodes');
     if (more) {
@@ -684,6 +711,28 @@
     return false;
   }
 
+  /**
+   * 内核刚起来时端口就绪顺序是：9090 控制器 → mixed/listener 绑定 → 规则集(2MB cn-domain)加载。
+   * waitCoreReady 只看进程活着，探针这时打过去会拿到 502（内核自己拨号失败），
+   * 单节点只采样一次，撞上就直接判「节点失效」——用户最常看到的就是这个假 502。
+   * 这里先用第一个节点端口打一次真实请求把 listener 焐热，失败就短线重试几次。
+   */
+  async function warmListeners() {
+    if (!state.nodes.length) return true;
+    var port = nodePort(0);
+    for (var i = 0; i < 10; i += 1) {
+      var pr = await call('probe', {
+        port: port,
+        urls: [state.settings.latencyUrls[0]],
+        timeout: 4000,
+        samples: 1
+      });
+      if (pr && pr.ok) return true;
+      await new Promise(function (r) { setTimeout(r, 250); });
+    }
+    return false;
+  }
+
   async function ensureCore() {
     var sig = coreSignature();
     var st = await call('core.status', {});
@@ -731,6 +780,8 @@
       state.truncTipShown = true;
       toast('节点共 ' + built.total + ' 个，内核配置只取前 ' + built.used + ' 个（可「设为默认出口」把常用节点前移）', 'warn', 6000);
     }
+    // 新起的内核：等 listener 真正通一次再开跑，避免开局那几秒的 502 被当成节点失败
+    await warmListeners();
     state.coreSig = sig;
     return true;
   }
@@ -761,12 +812,20 @@
   async function testOne(n, index, deep) {
     var port = nodePort(index);
 
-    var pr = await call('probe', {
+    var probeArgs = {
       port: port,
       urls: state.settings.latencyUrls,
       timeout: state.settings.latencyTimeout,
       samples: 2
-    });
+    };
+    var pr = await call('probe', probeArgs);
+
+    // 502/504 是内核侧的瞬时错误（listener 刚换配置、出站还没接上），不是节点挂了。
+    // 只重试这一种，连接超时/拒绝不重试，否则节点多时整体耗时翻倍。
+    if (pr && !pr.ok && /HTTP 50[24]/.test(pr.error || '')) {
+      await new Promise(function (r) { setTimeout(r, 600); });
+      pr = await call('probe', probeArgs);
+    }
 
     if (!pr || !pr.ok) {
       n.status = 'fail';
@@ -1314,6 +1373,30 @@
     if (!text) return toast('先填链接', 'err');
     if (parseAndAdd(text) > 0) { $('#singleText').value = ''; closeSheets(); }
   });
+
+  /**
+   * 扫码导入：原生拉起相机（zxing CaptureActivity），识别到内容后回传。
+   * 二维码里通常就是一条 ss:// / vmess:// 链接，也可能是一整段 base64 订阅，直接复用 parseAndAdd。
+   */
+  async function scanImport() {
+    var r = await call('scan.qr', {}, 120000);
+    if (!r || !r.ok) {
+      if (r && r.canceled) return;
+      return toast('扫码失败：' + ((r && r.error) || '未知'), 'err', 5000);
+    }
+    var text = String(r.text || '').trim();
+    if (!text) return toast('没识别到内容，换个角度再试', 'err');
+    if (text.length > 64 && !/^[a-z0-9]+:\/\//i.test(text)) {
+      // 大概率是整段订阅内容，塞进批量框让用户确认
+      $('#bulkText').value = text;
+      $$('#importTabs .tab').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === 'bulk'); });
+      $$('.tabpane').forEach(function (p) { p.hidden = p.dataset.pane !== 'bulk'; });
+      return toast('识别到一段订阅内容，已放到「批量链接」，点解析并添加', 'ok', 4000);
+    }
+    if (parseAndAdd(text) > 0) closeSheets();
+  }
+
+  $('#btnScanQr').addEventListener('click', scanImport);
 
   $('#btnFilePick').addEventListener('click', importFile);
 

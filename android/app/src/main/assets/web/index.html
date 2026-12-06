@@ -90,6 +90,7 @@
       <button class="tab active" data-tab="bulk">批量链接</button>
       <button class="tab" data-tab="sub">订阅地址</button>
       <button class="tab" data-tab="single">单条</button>
+      <button class="tab" data-tab="scan">扫码</button>
       <button class="tab" data-tab="file">文件</button>
     </div>
 
@@ -107,6 +108,11 @@
     <div class="tabpane" data-pane="single" hidden>
       <input id="singleText" type="text" placeholder="ss://… 或 vmess://…" />
       <button class="btn full" id="btnSingleAdd">添加</button>
+    </div>
+
+    <div class="tabpane" data-pane="scan" hidden>
+      <div class="hint">用相机对准节点二维码（ss:// vmess:// vless:// trojan:// hysteria2:// 等），识别后直接加入。</div>
+      <button class="btn full" id="btnScanQr">打开相机扫码</button>
     </div>
 
     <div class="tabpane" data-pane="file" hidden>
