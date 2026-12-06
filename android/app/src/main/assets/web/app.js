@@ -771,6 +771,10 @@
     if (!pr || !pr.ok) {
       n.status = 'fail';
       n.error = (pr && pr.error) || '连接失败';
+      // 502/504 是内核自己回的：说明代理进程活着，是它连不到上游节点
+      if (n.error === 'HTTP 502' || n.error === 'HTTP 504') {
+        n.error = 'HTTP ' + n.error.slice(5) + '（内核连不到该节点：节点失效 / 被墙 / 参数不符）';
+      }
       n.latency = 0;
       n.jitter = 0;
       n.health = 0;
@@ -1173,8 +1177,9 @@
 
   $('#btnImport').addEventListener('click', function () { openSheet('sheetImport'); });
   $('#btnMore').addEventListener('click', function () {
-    fillSettings(); // 每次打开都按当前设置回填，避免显示上一次的旧值
-    renderSources();
+    // 回填只是“显示上一次的值”，它出错绝不能把面板一起带崩（1.2.0 就这样点不开）
+    try { fillSettings(); } catch (e) { console.warn('fillSettings', e); }
+    try { renderSources(); } catch (e) { console.warn('renderSources', e); }
     openSheet('sheetMore');
   });
   $('#btnSyncSources').addEventListener('click', syncAllSources);
@@ -1434,7 +1439,9 @@
     $('#setSpeedBytes').value = Math.round((state.settings.speedBytes || 5000000) / 1000000);
     var siEl = $('#setSyncInterval');
     if (siEl) siEl.value = String(state.settings.syncInterval || 0);
-    var fdEl = $('#btnTheme');
+    var fdEl = $('#setForceDomains');
+    if (fdEl) fdEl.value = (state.settings.forceProxyDomains || []).join(' ') || '';
+    var btn = $('#btnTheme');
     if (btn) {
       var tm = state.settings.theme;
       btn.textContent = tm === 'system' ? '跟随系统' : tm === 'light' ? '浅色' : '深色';
@@ -1499,12 +1506,13 @@
       $('#appInfo').textContent = '版本 ' + info.version + ' · Android SDK ' + info.sdk + ' · ' + info.abi +
         (info.vpnAvailable ? ' · VPN 可用' : ' · VPN 不可用（未集成 libcore）');
     }
-    fillSettings();
-    renderSources();
-    startSyncTimer();
-
+    // 先起状态轮询：面板回填之类的小错不该把「代理状态/列表刷新」一起弄死
     await refreshStatus();
     setInterval(refreshStatus, 5000);
+
+    try { fillSettings(); } catch (e) { console.warn('fillSettings', e); }
+    try { renderSources(); } catch (e) { console.warn('renderSources', e); }
+    startSyncTimer();
 
     // 滚到底部自动再加载一页（节流，避免滚动过程中反复重建）
     var loadMoreTimer = null;

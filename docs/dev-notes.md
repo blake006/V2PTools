@@ -259,3 +259,17 @@ prerelease（tag `android-dev`），**不碰正式 Release**；不读签名 secr
 
 **测试入口**：`node android/scripts/test-configgen.js`（20 项，含 8 条自定义站点）、
 `node android/scripts/test-web-bundle.js`（28 项，模拟 WebView 加载顺序）
+
+**1.2.0 的事故（务必保留这条教训）**
+
+用字符串替换改 `app.js` 时把 `var btn = $('#btnTheme')` 写成了 `var fdEl = $('#btnTheme')`，
+而 `if (btn)` 没改 → `fillSettings()` 抛 `ReferenceError`。`node --check` 只查语法，这种错语法合法；
+`test-web-bundle` 只跑 vendor 逻辑，不跑 app.js。于是 CI 全绿、包装出去后：
+
+- `boot()` 在 `fillSettings()` 处中断 → `refreshStatus` 与 5s 轮询从未启动 → 「可用 0」「检测中…」卡死
+- `#btnMore` 的 handler 里第一句就是 `fillSettings()` → 面板永远打不开（用户看到的就是「更多点不了」）
+
+修法与防线：`fillSettings/renderSources` 各自 try-catch、boot 里先起状态轮询再回填 UI、
+新增 `scripts/test-web-boot.js` 用 jsdom 真跑界面（已做过反向验证：把 bug 还回去，测试必须红）。
+**结论：改前端 JS 之后，必须跑 test-web-boot，不能只看 node --check。**
+

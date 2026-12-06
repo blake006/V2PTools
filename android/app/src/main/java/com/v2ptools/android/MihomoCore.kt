@@ -191,6 +191,9 @@ object MihomoCore {
         o.put("uptime", if (running && startedAt > 0) (System.currentTimeMillis() - startedAt) / 1000 else 0)
         o.put("error", lastError)
         o.put("binaryFound", resolveBinary(ctx) != null)
+        // 必须带上：core.status 在 ProxyService 还没起来时由这里兜底，
+        // 少了这个字段前端就认为「没集成 mihomo.aar」，VPN 按钮永远是灰的（1.2.0 的现象）
+        o.put("vpnAvailable", (MihomoAar.available() || LibcoreBridge.available()))
         return o
     }
 

@@ -99,6 +99,13 @@ jobs:
           node android/scripts/test-configgen.js
           node android/scripts/test-web-bundle.js
 
+      # 1.2.0 就是把 fillSettings 写坏后发出去的（语法合法、测试全绿、界面点不开），
+      # 所以这里必须真的把界面跑起来点一遍
+      - name: 界面启动冒烟（jsdom）
+        run: |
+          npm i --no-save jsdom@24 --no-audit --no-fund
+          node android/scripts/test-web-boot.js
+
       - name: 编译 Debug APK
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace

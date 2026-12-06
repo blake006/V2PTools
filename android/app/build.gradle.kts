@@ -11,8 +11,8 @@ android {
         applicationId = "com.v2ptools.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "1.2.0"
+        versionCode = 18
+        versionName = "1.2.1"
     }
 
     // 固定签名：CI 每次重建的 debug keystore 都不同，会导致「包冲突、无法覆盖安装」。

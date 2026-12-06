@@ -223,6 +223,16 @@ node scripts/test-web-bundle.js
 
 ## 更新记录
 
+### 1.2.1（修 1.2.0 发出去的界面故障）
+
+- 修 `fillSettings()` 里被写坏的 `var btn = $('#btnTheme')`：它在 boot 阶段抛 `ReferenceError`，
+  导致 `refreshStatus` / `setInterval` 全部没跑 —— 表现为**「更多」点不开、节点一直「检测中」、可用数不涨、进度条卡在「正在启动内核…」**
+- `fillSettings` / `renderSources` 加独立 try-catch，单个面板回填出错不再拖死状态轮询
+- `MihomoCore.status()` 补 `vpnAvailable` 字段：ProxyService 未起来时由它兜底，
+  缺字段会让前端误判「未集成 mihomo.aar」，**VPN 按钮永远是灰的**
+- 测试 502/504 的失败文案区分开：`HTTP 502（内核连不到该节点：节点失效 / 被墙 / 参数不符）`
+- 新增 `scripts/test-web-boot.js`（jsdom 真跑一遍界面，点「更多」「导入」「保存设置」），CI 里跑
+
 ### 1.2.0
 
 - 新增「自定义站点（强制走节点）」：设置页填写域名，生成 `DOMAIN-SUFFIX,<域名>,PROXY` 并排在 CN 直连规则之前
