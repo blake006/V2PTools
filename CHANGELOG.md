@@ -12,6 +12,7 @@
 - **假成功不再谎报**：三级都失败时停内核并回错给界面，不再出现「界面显示 TUN 已接管、实际全走直连」。
 - **TUN 固定全局**：TUN 语义就是整机全走代理，TUN 下强制 `mode: rule` + 单条 `MATCH,PROXY`（实测生成的 `gateway.yaml` 已无 `cn-domain` / `cn-cidr` 引用）；系统代理模式仍按用户选的分流模式，自定义站点规则（`forceProxyDomains` / `overseasDnsDomains`）两种模式都保留。
 - **停内核先关 TUN**：`stop()` 先 `PATCH /configs {"tun":{"enable":false}}` 让 wintun 体面退场再杀进程，降低网卡停在 `Disabled` 的概率。
+- **关闭「开机自启」真的会删任务**：以前设 `autoStart=false` 只是跳过创建，已注册的计划任务照样存在，重启仍然自启。现在关闭时删除 `V2PTools-AutoStart`，并且改设置后立刻生效（不必等下次启动）。
 - **仓库维护**：`scripts/fetch-core.js` 默认内核版本对齐 `v1.19.34`；`package.json` 补回 `devDependencies`（与 `package-lock.json` 一致，干净克隆可 `npm ci`）；`.gitignore` 补 `vendor/*.bak`。
 
 ## 1.6.8

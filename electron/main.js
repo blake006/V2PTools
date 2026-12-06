@@ -1194,7 +1194,17 @@ async function runStartupGuard() {
 async function ensureAutoStart(force = false) {
   try {
     const s = (store && store.read('settings.json')) || {};
-    if (!force && s.autoStart === false) return { ok: false, skipped: true, reason: '用户已关闭开机自启' };
+    if (!force && s.autoStart === false) {
+      // 用户关掉「开机自启」时要把已注册的计划任务一起删掉，
+      // 否则设置里关了、重启照样自己起来（1.6.8 及以前只跳过创建，不删旧任务）。
+      const elevated = await isElevated();
+      if (!elevated) return { ok: false, skipped: true, reason: '用户已关闭开机自启（需管理员权限才能删除任务）' };
+      const q = await autostart.query().catch(() => ({ exists: false }));
+      if (!q || !q.exists) return { ok: true, skipped: true, removed: false, reason: '用户已关闭开机自启（任务本就不存在）' };
+      const rm = await autostart.remove();
+      bootLog(rm.ok ? '已按设置删除开机自启任务' : '删除开机自启任务失败: ' + (rm.error || ''));
+      return { ok: rm.ok, skipped: true, removed: rm.ok, reason: '用户已关闭开机自启' };
+    }
     const elevated = await isElevated();
     const r = await autostart.ensure({ exePath: process.execPath, elevated, delaySeconds: 20 });
     if (r.ok && r.changed) {
@@ -1395,7 +1405,10 @@ ipcMain.handle('store:set', (e, key, value) => {
     // 用户先点过「启动」、再来保存设置时，快照里的 proxyOn 还是 false，
     // 整包覆盖会把自动恢复标记抹掉 —— 下次启动就不自动开代理了。
     const { proxyOn, lastNodeId, lastProxyMode } = currentSettings();
-    return store.write('settings.json', { ...(value || {}), proxyOn, lastNodeId, lastProxyMode });
+    const wrote = store.write('settings.json', { ...(value || {}), proxyOn, lastNodeId, lastProxyMode });
+    // 开关「开机自启」立刻生效，不必等下次启动：关了就删任务，开了就重建。
+    ensureAutoStart().catch(() => {});
+    return wrote;
   }
   if (key === 'sources') return store.write('sources.json', value);
   return false;
