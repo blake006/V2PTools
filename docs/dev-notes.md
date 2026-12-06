@@ -108,7 +108,7 @@
 
 **约束**：任何新增轮询都要有上限和退避，否则会重新把空载 CPU 拉起来。
 
-### 8. 发布链路（手工流程，暂无桌面 CI）
+### 8. 发布链路（手工流程 + 桌面 CI 只做校验）
 
 源码现状：`_src168` 只是**打包内文件**（asan 反解 + 修改），仓库里还有 `scripts/`、`android/`、`.github/` 等不在包内的部分。
 
@@ -135,6 +135,12 @@ node --check electron\main.js                               # 逐文件语法校
 
 ---
 
+### 9. 构建链的坑（1.7.0/1.7.1 实测）
+
+- **`package.json` 的 `build` 段不能删**：`scripts/build-win.js` 读 `pkg.build.productName`、`scripts/preflight.js` 读 `pkg.build.extraResources`（还要 `vendor/mihomo.exe` / `vendor/wintun.dll` / `assets/rules` 存在）。1.7.0 之前这一段整段缺失，干净克隆 `npm run dist` 在预检第一步就死 —— 之所以没暴露，是因为每版都手工打包。
+- **`extraResources` 的目标路径必须对上运行时查找**：内核与驱动去 `resources/core/`，规则去 `resources/rules/`，图标去 `resources/build/`（对应 `resolveCorePath()` / `resolveRulesDir()` / `wintunPath()`）。三处任一对不上，包能生成、程序能开，但 TUN 或分流必然坏。
+- **`scripts/fetch-core.js` 的解压不能用 `Expand-Archive`**：GitHub Actions 的 PowerShell 7.6 + 新版 .NET 会报 `Cannot find an overload for "ExtractToDirectory" and the argument count: "3"`（下载 100% 成功、解压必挂）。现在主路径是系统自带 `tar -xf`（bsdtar），`Expand-Archive` 只当兜底。
+- **打包目录要先清残留**：`build-win.js` 压缩前剔除 `*.log` / `*.bak` / `v2ptools-backup-*.json`，残留即中断。历史事故：在跑过的目录上重打包，把 Electron 的 `debug.log` 与含 1451 个节点 UUID 的备份 JSON 一起发进了 Release。
 ## 三、不可破坏的约束（Invariants）
 
 1. TUN 生效只有一个判据来源：系统事实（网卡 Up + 198.18.0.1 + 覆盖默认流量的路由），不看内核日志。
