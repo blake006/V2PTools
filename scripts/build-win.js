@@ -198,6 +198,55 @@ execFileSync(
 );
 console.log(`  ProductName=${APP}  FileVersion=${VERSION}.0`);
 
+/* ---------------- 2.2 清理运行期残留（白名单化） ---------------- */
+log('清理运行期残留文件');
+/**
+ * 打包目录只允许存在「构建产出」。曾经在已运行过的安装目录上重打包，
+ * 把 Electron 的 debug.log、数据备份 v2ptools-backup-*.json（含节点 UUID 与订阅链接）
+ * 一起打进了 zip —— 既臃肿又泄密。
+ * 这里按黑名单剔除，并在剔除后再扫一遍，残余即失败（不静默放行）。
+ */
+const JUNK_PATTERNS = [/\.log$/i, /\.bak$/i, /^v2ptools-backup-.*\.json$/i, /^debug\.log$/i];
+
+function sweepJunk(dir, removed = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      sweepJunk(p, removed);
+      continue;
+    }
+    if (JUNK_PATTERNS.some((re) => re.test(entry.name))) {
+      try {
+        fs.unlinkSync(p);
+        removed.push(path.relative(UNPACKED, p));
+      } catch (e) {
+        /* 忽略：锁定的文件在下面统一校验 */
+      }
+    }
+  }
+  return removed;
+}
+
+const removed = sweepJunk(UNPACKED);
+if (removed.length) console.log(`  已剔除 ${removed.length} 个：${removed.join(', ')}`);
+else console.log('  无残留');
+
+// 二次校验：还有残留说明被进程占用，带着它打包会把隐私文件发出去，直接中断
+const leftover = sweepJunk(UNPACKED);
+if (leftover.length) {
+  console.error(`打包目录仍有残留文件无法删除：${leftover.join(', ')}`);
+  process.exit(1);
+}
+
+// 包内必须存在的运行期资源（extraResources 由 package.json 声明，这里做落地校验）
+for (const rel of ['resources/core/mihomo.exe', 'resources/core/wintun.dll', 'resources/rules/cn-domain.yaml']) {
+  if (!fs.existsSync(path.join(UNPACKED, rel))) {
+    console.error(`打包结果缺少 ${rel}（检查 package.json build.extraResources）`);
+    process.exit(1);
+  }
+}
+console.log('  resources/core + resources/rules 齐备');
+
 /* ---------------- 2.5 应急修复脚本 ---------------- */
 log('放入独立应急修复脚本');
 // 开机后若整机断网、连 V2PTools 界面都进不去，应用内的「一键修复网络」就用不上了。

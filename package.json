@@ -1,7 +1,7 @@
 {
   "name": "v2ptools",
   "productName": "V2PTools",
-  "version": "1.6.9",
+  "version": "1.7.0",
   "description": "V2PTools",
   "main": "electron/main.js",
   "author": {
@@ -40,5 +40,48 @@
   "devDependencies": {
     "electron": "^32.3.3",
     "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.v2ptools.app",
+    "productName": "V2PTools",
+    "copyright": "Copyright © 2026 V2PTools",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "package.json",
+      "README.md",
+      "CHANGELOG.md",
+      "!**/*.bak",
+      "!**/*.log",
+      "!**/v2ptools-backup-*.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mihomo.exe",
+        "to": "core/mihomo.exe"
+      },
+      {
+        "from": "vendor/wintun.dll",
+        "to": "core/wintun.dll"
+      },
+      {
+        "from": "assets/rules",
+        "to": "rules"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "build/icon.ico"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "dir"
+      ]
+    }
   }
 }

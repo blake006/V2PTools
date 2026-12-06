@@ -164,12 +164,12 @@ node --check electron\main.js                               # 逐文件语法校
 
 ## 五、待办（按优先级，均为复核过的真实差距）
 
-**P1**
+**P1（1.7.0 已全部完成）**
 
-1. Android 端规则滞后：仍是 `2026-11-01`；`cn-cidr` 10012 条，桌面端同上游已变 5402 条（上游聚合方式改过）。需要按桌面同版重跑同步，否则两端分流行为不一致。
-2. 桌面端零 CI：`.github/workflows` 只有 `android.yml`。建议加 `npm ci && node scripts/preflight.js && node --check`。
-3. 打包排除项未固化：本次实测安装目录混入过 Electron 的 `debug.log`，靠手工删。建议 `build-win.js` 改白名单收集。
-4. 包内 `package.json` 仍带 20 条 scripts，而 `scripts/` 不进包 → 打包时替换为精简版。
+1. ~~Android 端规则滞后~~ → 已按桌面同版覆盖 `android/app/src/main/assets/rules/`（三份均 `2026-12-05T04:14:5x`，commit `d19e6a8c`）。
+2. ~~桌面端零 CI~~ → `.github/workflows/desktop.yml`：`npm ci --omit=dev` → `fetch-core` → `preflight`（32 项）→ 全量 `node --check` → 6 个纯逻辑测试；出包任务仅手动触发。
+3. ~~打包排除项未固化~~ → `scripts/build-win.js` 压缩前按黑名单剔除 `*.log` / `*.bak` / `v2ptools-backup-*.json`，残留即中断，并校验 `resources/core` 与 `resources/rules` 已落地。
+4. 包内 `package.json` 计划在打包时替换为精简版 —— 见 P2-9。
 
 **P2**
 
@@ -177,11 +177,13 @@ node --check electron\main.js                               # 逐文件语法校
 6. `android/scripts/fetch-core.js` 注释里的内核版本仍旧。
 7. 自定义站点规则无 UI 入口，只能手改 `settings.json`。
 8. 自启任务删除时机：仅在「启动时 / 改设置时」检查，若用户手动删了任务不会被自动重建（可接受，但要知道）。
+9. 包内 `package.json` 仍带 20 条指向未打包 `scripts/` 的 scripts（不影响运行：Electron 只读 name/version/main）。彻底瘦身需在打包时重写 asar，收益低于风险，暂缓。
+10. `build.files` 白名单已生效，但 `node_modules` 里的运行期依赖仍会进包（预期行为，别当漏包处理）。
 
 **安全（非代码）**
 
-9. 建议轮换 8 条订阅链接与泄露包中的节点 UUID。
-10. 仓库 PAT 曾以明文出现在对话与脚本里，建议轮换。
+11. 建议轮换 8 条订阅链接与泄露包中的节点 UUID。
+12. 仓库 PAT 曾以明文出现在对话与脚本里，建议轮换。
 
 ---
 

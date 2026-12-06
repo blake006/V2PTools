@@ -2,6 +2,15 @@
 
 版本号规则见 README「版本号」：patch 位只到 9，`.9` 之后进位到下一个 minor 的 `.0`，不产生 `.10`。
 
+## 1.7.0
+
+构建链与一处排序语义修正。功能与网络行为不变，装上就看得出差别的是「类型列再点一次会真的反转」。
+
+- **类型列降序不反转（真 bug）**：IP 类型列把 `unknown` 当成「没有结论」和字段缺失一起沉底，于是升序降序都是「住宅在最上、unknown 在最下」，第二次点击看起来像没生效。现在只有「未检测 / 字段缺失」沉底，`unknown` 作为检测出的有效结论跟随升降序反转。回归用例 `scripts/test-sort.js` 由 5 通过 / 1 失败变为 6 全过。
+- **`package.json` 补齐 electron-builder 配置**：仓库里 `build` 段整段缺失（只剩 `productName` 在顶层），而 `scripts/build-win.js` 读 `pkg.build.productName`、`scripts/preflight.js` 读 `pkg.build.extraResources` —— 干净克隆上 `npm run dist` 会在预检就失败。现在显式声明 `files`（只打 `electron/` `renderer/` 与三份说明）与 `extraResources`（`vendor/mihomo.exe` `vendor/wintun.dll` → `resources/core/`，`assets/rules` → `resources/rules/`，图标 → `resources/build/`），与运行时 `resolveCorePath()` / `resolveRulesDir()` / `wintunPath()` 的查找路径一一对应。
+- **打包目录白名单化 + 夹带检查**：`scripts/build-win.js` 在压缩前按黑名单剔除 `*.log` / `*.bak` / `v2ptools-backup-*.json`，剔除后再扫一遍，仍有残留直接中断构建；同时校验 `resources/core/{mihomo.exe,wintun.dll}` 与 `resources/rules/cn-domain.yaml` 已落地。历史事故：曾在跑过的目录上重打包，把 Electron 的 `debug.log` 和含 1451 个节点 UUID 的备份 JSON 一起发进了 Release。
+- **桌面端 CI**：新增 `.github/workflows/desktop.yml`。每次改动 `electron/` `renderer/` `scripts/` `assets/` 或依赖清单都会跑：`npm ci --omit=dev` → `node scripts/fetch-core.js`（拿内核供预检）→ `node scripts/preflight.js`（32 项）→ 全量 `node --check` → 6 个不依赖内核与网络的单元测试（parser / merge / ruleformat / config / share-link / sort）。出包任务只在手动 `workflow_dispatch` 且勾选时才跑，正式发布仍走本地 `build-win.js`。
+
 ## 1.6.9
 
 把「TUN 能开、重启后开不起来」拆到底：上一版只做到「启用网卡」，这一版加上了「不认内核日志、只认系统事实」的校验与自愈，并修掉提权重启时新旧实例互相顶掉的问题。

@@ -353,8 +353,9 @@ function sortedNodes() {
     // IP 类型按「住宅 > 移动 > 机房 > 代理 > 未知」的业务顺序排，按字母排没有意义
     if (key === 'ipTypeKey') {
       const order = ['residential', 'mobile', 'hosting', 'proxy', 'unknown'];
-      // 没有类型结论（未检测 / 数据缺失）的沉底，升序降序都一样
-      const known = (v) => (v && order.indexOf(v) >= 0 && v !== 'unknown' ? 1 : 0);
+      // 未检测 / 数据缺失（不在业务顺序表里）的沉底，升序降序都一样。
+      // 「unknown」是检测得出的有效结论，不沉底，跟随升降序反转（1.7.0 修正）。
+      const known = (v) => (v && order.indexOf(v) >= 0 ? 1 : 0);
       const ka = known(va);
       const kb = known(vb);
       if (ka !== kb) return kb - ka; // 有结论的永远在前

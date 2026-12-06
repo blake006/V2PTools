@@ -1,0 +1,124 @@
+name: 桌面端检查与打包
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'electron/**'
+      - 'renderer/**'
+      - 'scripts/**'
+      - 'assets/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'electron/**'
+      - 'renderer/**'
+      - 'scripts/**'
+      - 'assets/**'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: '同时产出 Windows 包（zip + 便携 exe）'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装运行期依赖
+        # 校验只需 js-yaml / qrcode 这几个运行期包：
+        # 省掉 electron 二进制（100MB）与 electron-builder 的 app-builder-bin（跨平台 ~170MB），
+        # 实测这一步从 20 分钟以上降到 2 秒（本机缓存命中时）
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --omit=dev
+
+      - name: 下载 mihomo 内核（版本由 scripts/fetch-core.js 钉住）
+        run: node scripts/fetch-core.js
+
+      - name: 预检（资源齐备 / 配置生成 / 接线完整性）
+        run: node scripts/preflight.js
+
+      - name: 语法检查（全部主进程与渲染层脚本）
+        shell: bash
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r f; do
+            node --check "$f" || { echo "::error file=$f::语法错误"; fail=1; }
+          done < <(find electron renderer -name '*.js' -type f)
+          exit $fail
+
+      - name: 单元测试（不依赖内核与网络的用例）
+        shell: bash
+        run: |
+          set -e
+          # test-subscribe / test-sysproxy / test-gateway 需要 electron 运行时或真实内核端口，
+          # 这里只跑纯逻辑用例；它们由 package 任务或本地人工验证覆盖
+          for t in test-parser test-merge test-ruleformat test-config test-share-link test-sort; do
+            echo "===== $t ====="
+            node "scripts/$t.js"
+          done
+
+  package:
+    # 手动触发才出包：CI 的产物只作旁证，正式发布仍走本地 build-win.js（见 docs/dev-notes.md）
+    if: github.event_name == 'workflow_dispatch' && inputs.package == true
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖（含 electron-builder）
+        run: npm ci
+
+      - name: 打包
+        run: npm run dist
+
+      - name: 输出包内容清单（便于核对没有夹带日志或备份）
+        shell: bash
+        run: |
+          set -e
+          ls -la dist
+          node -e "
+            const fs=require('fs'),path=require('path');
+            const bad=[];
+            (function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);
+              if(e.isDirectory()) walk(p);
+              else if(/\.log$|\.bak$|^v2ptools-backup-.*\.json$/i.test(e.name)) bad.push(p);}})('dist/win-unpacked');
+            if(bad.length){console.error('夹带文件：',bad);process.exit(1);}
+            console.log('包目录干净');
+          "
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: V2PTools-win-x64
+          path: |
+            dist/V2PTools-*-win-x64.zip
+            dist/V2PTools-*-win-x64-portable.exe
+          retention-days: 14
+          if-no-files-found: error
