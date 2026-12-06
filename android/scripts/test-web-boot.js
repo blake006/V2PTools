@@ -273,6 +273,59 @@ w.setTimeout(async () => {
     var localActive = doc.querySelector('#vpnModeSeg button[data-vmode="local"]').classList.contains('active');
     ok('本地代理选项高亮', localActive);
 
+    /* ---------- A4：自动排序（纯逻辑） ---------- */
+    var byHealth = w.__autoSortList([
+      { id: 'a', health: 30 },
+      { id: 'b', health: 90 },
+      { id: 'c', health: 10, pinned: true }
+    ], 'health');
+    ok('自动排序：置顶最前、其余按健康度',
+      byHealth.map(function (x) { return x.id; }).join(',') === 'c,b,a',
+      byHealth.map(function (x) { return x.id; }).join(','));
+
+    var byLat = w.__autoSortList([
+      { id: 'x', latency: 800 },
+      { id: 'y', latency: 120 }
+    ], 'latency');
+    ok('自动排序：延迟模式按延迟升序',
+      byLat.map(function (x) { return x.id; }).join(',') === 'y,x',
+      byLat.map(function (x) { return x.id; }).join(','));
+
+    /* ---------- A3：长按操作菜单 ---------- */
+    click('#sheetMenu .sheet-mask');
+    var card0 = doc.querySelector('.card[data-id]');
+    ok('列表里存在可长按的卡片', !!card0);
+    if (card0) {
+      var cid = card0.dataset.id;
+      card0.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+      await new Promise(function (r) { w.setTimeout(r, 520); });
+      ok('长按卡片弹出操作菜单', doc.querySelector('#sheetMenu').hidden === false);
+      ok('菜单标题显示节点名或地址', (doc.querySelector('#menuTitle').textContent || '').length > 0);
+
+      click('#menuList .menu-item[data-act="pin"]');
+      await new Promise(function (r) { w.setTimeout(r, 380); });
+      var nodesJson = saved['nodes'] ? JSON.parse(saved['nodes']) : [];
+      var pinnedNode = nodesJson.filter(function (n) { return n.id === cid; })[0];
+      ok('置顶写回节点数据', !!(pinnedNode && pinnedNode.pinned === true), String(pinnedNode && pinnedNode.pinned));
+
+      var card1 = doc.querySelector('.card[data-id="' + cid + '"]');
+      if (card1) card1.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+      await new Promise(function (r) { w.setTimeout(r, 520); });
+      click('#menuList .menu-item[data-act="del"]');
+      var delBtn = doc.querySelector('#menuList .menu-item[data-act="del"]');
+      ok('删除第一次点击只进入确认态', (delBtn.textContent || '').indexOf('再点') >= 0, delBtn.textContent);
+      ok('确认前节点仍然存在', !!doc.querySelector('.card[data-id="' + cid + '"]'));
+      click('#sheetMenu .sheet-mask');
+    }
+
+    /* ---------- A4：开关持久化 ---------- */
+    var chkAuto = doc.querySelector('#chkAutoSort');
+    chkAuto.checked = false;
+    chkAuto.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise(function (r) { w.setTimeout(r, 380); });
+    var sAuto = saved['settings'] ? JSON.parse(saved['settings']) : {};
+    ok('关闭自动排序写进设置', sAuto.autoSort === false, String(sAuto.autoSort));
+
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

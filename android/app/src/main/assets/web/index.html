@@ -188,6 +188,12 @@
     </div>
 
     <div class="group">
+      <div class="group-title">列表</div>
+      <label class="checkline"><input type="checkbox" id="chkAutoSort" /> 测完自动排序（置顶节点不受影响）</label>
+      <div class="hint">排序会同时作用到导出文件与默认出口，不只是这一屏。</div>
+    </div>
+
+    <div class="group">
       <div class="group-title">订阅源</div>
       <div class="src-list" id="sourceList"></div>
       <button class="btn full" id="btnSyncSources">更新全部订阅</button>
@@ -243,6 +249,26 @@
     <div class="row2" style="margin-top:12px">
       <button class="btn" id="btnNodeTest">单测</button>
       <button class="btn primary" id="btnNodeUse">设为出口</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 弹层：节点操作（长按） ============ -->
+<div class="sheet" id="sheetMenu" hidden>
+  <div class="sheet-mask" data-close></div>
+  <div class="sheet-body">
+    <div class="sheet-head"><b id="menuTitle">节点</b><button class="x" data-close>×</button></div>
+    <div class="menulist" id="menuList">
+      <button class="menu-item" data-act="copy">复制分享链接</button>
+      <button class="menu-item" data-act="qr">显示二维码</button>
+      <button class="menu-item" data-act="test">仅测这一条</button>
+      <button class="menu-item" data-act="pin">置顶</button>
+      <button class="menu-item" data-act="rename">重命名</button>
+      <button class="menu-item danger" data-act="del">删除节点</button>
+    </div>
+    <div class="rename-box" id="renameBox" hidden>
+      <input class="ipt" id="renameInput" type="text" placeholder="给这条线路起个名字" autocomplete="off" />
+      <button class="btn primary" id="btnRenameSave">保存</button>
     </div>
   </div>
 </div>

@@ -517,3 +517,20 @@ body.light .sheet-mask { background: rgba(20, 30, 50, .38); }
   margin: 8px 0;
 }
 .checkline input { width: 16px; height: 16px; }
+
+/* ===== A3：长按操作菜单 ===== */
+.menulist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+.menu-item:active { background: rgba(255, 255, 255, .06); }
+.menu-item.danger { color: #ff6b6b; border-color: rgba(255, 107, 107, .35); }
+.rename-box { display: flex; gap: 8px; margin-top: 10px; }
+.rename-box .ipt { flex: 1 1 auto; }

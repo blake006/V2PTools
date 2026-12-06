@@ -104,6 +104,8 @@
     vpnLanBypass: true,
     vpnPkgMode: 'all',   // all | include | exclude
     vpnPkgs: [],
+    // A4：测完把节点数组真正重排（不只是视图排序），导出与默认出口才会跟着变
+    autoSort: true,
     latencyUrls: [
       'http://cp.cloudflare.com/generate_204',
       'http://www.gstatic.com/generate_204',
@@ -225,13 +227,15 @@
       return hay.indexOf(q) >= 0;
     });
 
+    // 置顶的节点永远在最前，其余按当前排序键；同一函数既用于视图也用于物理重排
+    var pinCmp = function (a, b) { return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0); };
     if (state.sort === 'latency') {
       list.sort(function (a, b) {
-        return (a.latency || 99999) - (b.latency || 99999);
+        return pinCmp(a, b) || (a.latency || 99999) - (b.latency || 99999);
       });
     } else {
       list.sort(function (a, b) {
-        return (b.health || 0) - (a.health || 0);
+        return pinCmp(a, b) || (b.health || 0) - (a.health || 0);
       });
     }
     return list;
@@ -339,6 +343,29 @@
     if (empty.parentNode) empty.parentNode.removeChild(empty);
     return empty;
   }
+
+  /**
+   * A4：测完把 state.nodes 真正重排。
+   * 视图排序（sortedNodes）只影响这一屏；导出 CSV/Clash 和「默认出口」取的是数组顺序，
+   * 不重排就会出现「界面上第一条是东京，导出的第一条还是老顺序」的割裂。
+   * 置顶节点不参与重排。
+   */
+  function autoSortList(list, mode) {
+    var key = mode === 'latency'
+      ? function (a, b) { return (a.latency || 99999) - (b.latency || 99999); }
+      : function (a, b) { return (b.health || 0) - (a.health || 0); };
+    return list.slice().sort(function (a, b) {
+      return ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || key(a, b);
+    });
+  }
+
+  function applyAutoSort() {
+    if (!state.settings.autoSort) return;
+    state.nodes = autoSortList(state.nodes, state.sort);
+  }
+
+  // 纯排序逻辑单独暴露：jsdom 里直接验证「置顶优先 + 排序键」，不必构造整页状态
+  window.__autoSortList = autoSortList;
 
   function renderList(keepLimit) {
     var list = sortedNodes();
@@ -1342,6 +1369,7 @@
     $('#btnTest').classList.remove('testing');
     $('#btnTestText').textContent = '全面体检';
     $('#progress').hidden = true;
+    applyAutoSort();
     save();
     renderAll();
 
@@ -1733,6 +1761,18 @@
     });
   }
 
+  if ($('#chkAutoSort')) {
+    $('#chkAutoSort').addEventListener('change', function () {
+      state.settings.autoSort = this.checked;
+      save();
+      if (this.checked) {
+        applyAutoSort();
+        renderAll();
+        toast('已按当前排序规则重排', 'ok');
+      }
+    });
+  }
+
   /* ================= 交互 ================= */
 
   function openSheet(id) {
@@ -1806,6 +1846,102 @@
   /* ================= 节点二维码 ================= */
 
   /** 把节点分享链接画成二维码，手机/别的设备扫一下就能导入 */
+  /* ---------------- A3：长按操作菜单 ---------------- */
+
+  var menuNodeId = '';
+
+  function menuNode() {
+    return state.nodes.filter(function (x) { return x.id === menuNodeId; })[0];
+  }
+
+  function openNodeMenu(nodeId) {
+    var n = state.nodes.filter(function (x) { return x.id === nodeId; })[0];
+    if (!n) return;
+    menuNodeId = n.id;
+    $('#menuTitle').textContent = n.name || (n.server + ':' + n.port);
+
+    var pin = $('#menuList .menu-item[data-act="pin"]');
+    if (pin) pin.textContent = n.pinned ? '取消置顶' : '置顶';
+
+    // 删除必须点两次：WebView 原生 confirm 在不同厂商 ROM 上行为不一致，不能用
+    var del = $('#menuList .menu-item[data-act="del"]');
+    if (del) {
+      del.textContent = '删除节点';
+      del.dataset.armed = '';
+    }
+
+    $('#renameBox').hidden = true;
+    openSheet('sheetMenu');
+  }
+
+  $('#menuList').addEventListener('click', async function (e) {
+    var btn = e.target.closest ? e.target.closest('.menu-item') : null;
+    if (!btn) return;
+    var n = menuNode();
+    if (!n) return;
+    var act = btn.dataset.act;
+
+    if (act === 'copy') {
+      var link = window.IPHShare ? IPHShare.toShareLink(n) : '';
+      if (!link) return toast('该协议暂不支持生成链接', 'err');
+      var r = await call('copy', { text: link });
+      return toast(r && r.ok ? '分享链接已复制' : '复制失败', r && r.ok ? 'ok' : 'err');
+    }
+
+    if (act === 'qr') {
+      closeSheets();
+      return showNodeQr(n.id);
+    }
+
+    if (act === 'test') {
+      closeSheets();
+      return runOneNode(n);
+    }
+
+    if (act === 'pin') {
+      n.pinned = !n.pinned;
+      save();
+      renderAll();
+      closeSheets();
+      return toast(n.pinned ? '已置顶，自动排序时不参与' : '已取消置顶', 'ok');
+    }
+
+    if (act === 'rename') {
+      $('#renameInput').value = n.name || '';
+      $('#renameBox').hidden = false;
+      try { $('#renameInput').focus(); } catch (e2) {}
+      return;
+    }
+
+    if (act === 'del') {
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = '再点一次确认删除';
+        try { if (navigator.vibrate) navigator.vibrate(10); } catch (e2) {}
+        return;
+      }
+      state.nodes = state.nodes.filter(function (x) { return x.id !== n.id; });
+      // 删掉的正好是当前出口时必须清掉，否则详情页和配置生成还会引用一个不存在的节点
+      if (state.activeNodeId === n.id) state.activeNodeId = '';
+      save();
+      renderAll();
+      closeSheets();
+      toast('已删除节点，重开代理生效', 'ok');
+    }
+  });
+
+  $('#btnRenameSave').addEventListener('click', function () {
+    var n = menuNode();
+    if (!n) return;
+    var v = ($('#renameInput').value || '').trim();
+    if (!v) return toast('名字不能为空', 'err');
+    n.name = v;
+    save();
+    renderAll();
+    closeSheets();
+    toast('已重命名', 'ok');
+  });
+
   function showNodeQr(nodeId) {
     var n = state.nodes.filter(function (x) { return x.id === nodeId; })[0];
     if (!n) return;
@@ -1843,7 +1979,7 @@
     toast(r && r.ok ? '分享链接已复制' : '复制失败', r && r.ok ? 'ok' : 'err');
   });
 
-  // 长按卡片弹出二维码（移动端没有右键，长按是最自然的入口）
+  // 长按卡片弹出操作菜单（移动端没有右键，长按是最自然的入口）
   var pressTimer = null;
   function clearPress() {
     if (pressTimer) {
@@ -1861,7 +1997,7 @@
       pressTimer = setTimeout(function () {
         pressTimer = null;
         if (navigator.vibrate) navigator.vibrate(15);
-        showNodeQr(id);
+        openNodeMenu(id);
       }, 480);
     },
     { passive: true }
@@ -2062,8 +2198,8 @@
     b.addEventListener('click', function () { exportAs(b.dataset.export); });
   });
 
-  $('#btnNodeTest').addEventListener('click', async function () {
-    var n = state.nodes.filter(function (x) { return x.id === state.activeNodeId; })[0];
+  /** 单条测速：详情页按钮和长按菜单共用，避免两处逻辑走偏 */
+  async function runOneNode(n) {
     if (!n) return;
     var idx = state.nodes.indexOf(n);
     // 测速端口只给前 MAX_LISTENERS 个节点开，超出的节点没有 listener，测了也是白测
@@ -2077,8 +2213,13 @@
     await testOne(n, idx, true);
     save();
     renderAll(true);
-    showNode(n.id);
     toast(n.status === 'ok' ? '可用 · ' + n.latency + 'ms' : '失败：' + (n.error || ''), n.status === 'ok' ? 'ok' : 'err');
+  }
+
+  $('#btnNodeTest').addEventListener('click', async function () {
+    var n = state.nodes.filter(function (x) { return x.id === state.activeNodeId; })[0];
+    await runOneNode(n);
+    if (n) showNode(n.id);
   });
 
   $('#btnNodeUse').addEventListener('click', function () {
@@ -2105,6 +2246,8 @@
     if (siEl) siEl.value = String(state.settings.syncInterval || 0);
     var fdEl = $('#setForceDomains');
     if (fdEl) fdEl.value = (state.settings.forceProxyDomains || []).join(' ') || '';
+    var asEl = $('#chkAutoSort');
+    if (asEl) asEl.checked = state.settings.autoSort !== false;
     var btn = $('#btnTheme');
     if (btn) {
       var tm = state.settings.theme;
