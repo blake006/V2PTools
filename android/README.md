@@ -202,21 +202,28 @@ node scripts/test-web-bundle.js
 **已由 GitHub Actions 验证**
 
 - Kotlin 能编译通过（`assembleDebug` 成功，classes.dex 6.8MB）
-- 产物 APK 26.8MB，含 ARM64 内核、三份规则、Web 资源，v2 签名可安装
+- 产物 APK 约 50MB（1.2.1 实测 49,709,297 字节），含 ARM64 内核、三份规则、Web 资源，v2 签名可安装
 - `libmihomo.so` 经校验是真正的 AArch64 ELF（`e_machine=183`），不是下错的 Windows 版
+
+**已真机验证（vivo V2463A / Android 15，1.2.2 排查时实测）**
+
+- 代理链路：主端口 `127.0.0.1:7890` 经节点出口 `154.12.252.136`（美国圣路易斯），直连仍为国内 IP
+- 逐节点监听端口：同一份 `config.yaml` 在手机上稳定运行后，`20000` 打 `http://cp.cloudflare.com/generate_204` 连续 10/10 返回 `204`
+- 内核就绪顺序实测为 `9090 控制器 → mixed/listener → 规则集`，开局 2~3 秒内会出现瞬时 `502`（1.2.2 已用预热+重试消化）
+- App 内置 `libmihomo.so` 为 mihomo **v1.19.34**，与桌面 1.7.1 同版本
 
 **仍未验证**
 
-- 真机运行表现（没有设备可测）
-- VPN 模式（还依赖 libcore.aar，反射签名需按实际 AAR 调整）
-- 实际测速/代理效果（取决于你导入的节点）
+- VPN 模式：`vpnAvailable` 已为 true（`mihomo.Mihomo` 类在 APK dex 内），但**授权后能否真正接管全机流量没有实测**
+- 94 节点订阅的真实可用率（受节点本身质量影响，非 App 侧结论）
 
 ---
 
 ## 已知限制
 
 - 代理模式依赖用户手动设置 Wi-Fi 代理，不是真正「一键全局」
-- VPN 模式需要自行编译 libcore.aar
+- VPN 模式已接入 `mihomo.aar`（进程内 Go），但真机接管全机流量尚未实测；旧文档里「需自行编译 libcore.aar」的说法已过时
+- App 被系统杀掉后，`libmihomo.so` 子进程可能变孤儿并继续占用 `7890/9090/20000`，此时新内核会 `bind: address already in use`、新配置静默不生效（1.2.2 未处理，下一版清理）
 - 自定义站点走 DoH 解析，若当前网络封 DoH，这些域名会解析失败（换网络或改用「全局代理」）
 - 测速端口从 20000 起，最多 200 个节点（超过的部分不参与体检）
 - DNSBL 用 DoH，部分网络环境下可能查不通，此时该节点记为「未查」而非「干净」
@@ -238,8 +245,12 @@ node scripts/test-web-bundle.js
 - 新增**扫码导入**：导入面板多一个「扫码」页签，原生用 `zxing-android-embedded` 的 `CaptureActivity`
   取景识别，扫到 `ss:// vmess:// vless:// trojan://` 链接直接加入；扫到整段订阅内容则放进
   「批量链接」等用户确认。新增 `CAMERA` 权限声明，`test-web-boot.js` 覆盖入口
-- `test-web-boot.js` 增加 6 条回归：连续两次导入不抛 null、`#empty` 仍在 DOM、卡片已渲染、扫码页签可切换
-  （已做反向验证：把 `takeEmpty` 还原成旧逻辑，测试必红且报错文案与用户截图逐字一致）
+- `test-web-boot.js` 增加 9 条回归：连续两次导入不抛 null、`#empty` 仍在 DOM、卡片已渲染、扫码页签可切换、
+  扫码识别到**订阅地址**时填入「订阅地址」页签而不是当节点链接去解析
+  （两处均做反向验证：还原 `takeEmpty` / 去掉订阅地址分支，测试必红）
+- 复核收口：`warmListeners()` 加 4 秒硬上限（节点本身不通时不会把开局拖成几十秒）、
+  `latencyUrls` 为空时的兜底地址、`importSubscription()` 把「解析失败」与「界面刷新失败」分开报
+  —— 1.2.1 就是因为两者混在一起，把 DOM 异常伪装成了「订阅解析失败」
 
 ### 1.2.1（修 1.2.0 发出去的界面故障）
 

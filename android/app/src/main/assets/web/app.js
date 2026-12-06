@@ -557,8 +557,16 @@
       return;
     }
 
+    // 只有「解析」失败才叫解析失败。后面记录订阅源 / 刷新界面出错，
+    // 不能混成一句「订阅解析失败」——1.2.1 就是这样把 #empty 的 DOM 异常
+    // 伪装成订阅坏了，害用户反复重导。
+    var added = 0;
     try {
-      var added = parseAndAdd(got.text, url);
+      added = parseAndAdd(got.text, url);
+    } catch (e) {
+      return toast('订阅内容解析失败：' + e.message, 'err', 5000);
+    }
+    try {
       if (added > 0) {
         var host = '';
         try { host = new URL(url).hostname; } catch (e) {}
@@ -576,7 +584,7 @@
       closeSheets();
       if (got.viaNode) toast('已通过节点「' + got.viaNode + '」拉取订阅', 'ok', 4000);
     } catch (e) {
-      toast('订阅解析失败：' + e.message, 'err', 5000);
+      toast('订阅已导入 ' + added + ' 个节点，但界面刷新出错：' + e.message, 'warn', 6000);
     }
   }
 
@@ -720,13 +728,14 @@
   async function warmListeners() {
     if (!state.nodes.length) return true;
     var port = nodePort(0);
-    for (var i = 0; i < 10; i += 1) {
-      var pr = await call('probe', {
-        port: port,
-        urls: [state.settings.latencyUrls[0]],
-        timeout: 4000,
-        samples: 1
-      });
+    var urls = state.settings.latencyUrls || [];
+    // 用户把测速地址清空时不能传 [undefined]（会变成字面量 "null" 去请求）
+    var url = urls[0] || 'http://cp.cloudflare.com/generate_204';
+    // 硬上限 4s：节点本身不通时 probe 会等满 timeout，
+    // 不能让「预热」把每次体检的开局拖成几十秒
+    var deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      var pr = await call('probe', { port: port, urls: [url], timeout: 2500, samples: 1 });
       if (pr && pr.ok) return true;
       await new Promise(function (r) { setTimeout(r, 250); });
     }
@@ -1347,15 +1356,19 @@
     if (state.running) stopProxy(); else openSheet('sheetMore');
   });
 
+  /** 导入面板页签切换：扫码识别到订阅地址时也要把用户带到对应页签 */
+  function switchImportTab(tab) {
+    $$('#importTabs .tab').forEach(function (x) {
+      x.classList.toggle('active', x.dataset.tab === tab);
+    });
+    $$('.tabpane').forEach(function (p) {
+      p.hidden = p.dataset.pane !== tab;
+    });
+  }
+
   // 导入弹层 tab
   $$('#importTabs .tab').forEach(function (t) {
-    t.addEventListener('click', function () {
-      $$('#importTabs .tab').forEach(function (x) { x.classList.remove('active'); });
-      t.classList.add('active');
-      $$('.tabpane').forEach(function (p) {
-        p.hidden = p.dataset.pane !== t.dataset.tab;
-      });
-    });
+    t.addEventListener('click', function () { switchImportTab(t.dataset.tab); });
   });
 
   $('#btnBulkAdd').addEventListener('click', function () {
@@ -1386,11 +1399,16 @@
     }
     var text = String(r.text || '').trim();
     if (!text) return toast('没识别到内容，换个角度再试', 'err');
+    // 机场面板常把订阅地址直接做成二维码：只填进去让用户自己点，别替他花流量拉取
+    if (/^https?:\/\//i.test(text)) {
+      $('#subUrl').value = text;
+      switchImportTab('sub');
+      return toast('识别到订阅地址，已填入「订阅地址」，点「拉取并添加」', 'ok', 4500);
+    }
     if (text.length > 64 && !/^[a-z0-9]+:\/\//i.test(text)) {
       // 大概率是整段订阅内容，塞进批量框让用户确认
       $('#bulkText').value = text;
-      $$('#importTabs .tab').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === 'bulk'); });
-      $$('.tabpane').forEach(function (p) { p.hidden = p.dataset.pane !== 'bulk'; });
+      switchImportTab('bulk');
       return toast('识别到一段订阅内容，已放到「批量链接」，点解析并添加', 'ok', 4000);
     }
     if (parseAndAdd(text) > 0) closeSheets();

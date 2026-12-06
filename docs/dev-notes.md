@@ -235,7 +235,7 @@ node _tools\asar-pack.js _src168 _build\app-X.Y.Z.asar
 | `scripts/update-components.js` | — | 内核/规则更新、`--verify` 守卫、失败回滚 |
 ---
 
-## 六、安卓侧：android 分支（1.2.0）
+## 六、安卓侧：android 分支（1.2.x）
 
 **分支策略**：桌面改动继续走 `main` + tag + Release；安卓长期在 `android` 分支迭代。
 `.github/workflows/android-dev.yml` 在每次推送时出 debug APK，产物只进 Actions artifact 与滚动

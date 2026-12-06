@@ -71,7 +71,7 @@ const click = (sel) => {
 };
 
 // boot() 是 async 的：等一轮微任务 + 定时器
-w.setTimeout(() => {
+w.setTimeout(async () => {
   try {
     ok('boot 阶段无未捕获异常', errors.length === 0, errors.join(' | '));
     // 精准卡住 1.2.0 那个坑：fillSettings 抛错后 boot 后面的 renderSources 根本没跑
@@ -121,6 +121,27 @@ w.setTimeout(() => {
     const scanPane = doc.querySelector('.tabpane[data-pane="scan"]');
     ok('扫码面板能切出来', !!scanPane && scanPane.hidden === false);
     ok('扫码按钮存在', !!doc.querySelector('#btnScanQr'));
+
+    // ---- 扫码结果分流：订阅地址不能当节点链接去 parseAndAdd ----
+    // 机场面板常把订阅地址做成二维码，直接解析会提示「解析失败」，用户以为节点坏了。
+    // 这里注入一个假 Native，让 scan.qr 直接回一个订阅地址，验证会填进「订阅地址」页签。
+    const SUB = 'https://sub.example.com/api/v1/client/subscribe?token=abc';
+    // 注意：window.__resolve(id, json) 收的是 JSON 字符串（原生侧走 evaluateJavascript），
+    // 这里必须 JSON.stringify，传对象会被解析成 { ok:false, error:'返回值解析失败' }
+    w.Native = {
+      invoke: function (m, a, cb) {
+        if (m === 'scan.qr') w.__resolve(cb, JSON.stringify({ ok: true, text: SUB }));
+        else w.__resolve(cb, JSON.stringify({ ok: true }));
+      }
+    };
+    click('#btnScanQr');
+    await new Promise(function (r) { w.setTimeout(r, 80); });
+    ok('扫码识别到订阅地址 → 填入订阅输入框',
+      doc.querySelector('#subUrl').value === SUB, doc.querySelector('#subUrl').value);
+    ok('扫码识别到订阅地址 → 自动切到订阅页签',
+      doc.querySelector('.tabpane[data-pane="sub"]').hidden === false);
+    ok('订阅地址没有被当成节点链接直接解析（不产生解析失败）',
+      errors.length === 0, errors.join(' | '));
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

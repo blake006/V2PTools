@@ -2,6 +2,28 @@
 
 版本号规则见 README「版本号」：patch 位只到 9，`.9` 之后进位到下一个 minor 的 `.0`，不产生 `.10`。
 
+> `1.7.x` 是桌面（main 分支）；`1.2.x` 是安卓（android 分支）的独立版本线，两者功能对齐但版本号各自演进。
+> 安卓的详细更新记录同时维护在 `android/README.md`。
+
+## Android 1.2.2
+
+把「订阅导入报错」和「节点探针 502」两个假故障修掉，并补上扫码导入。
+
+- **导入订阅误报 `Cannot set properties of null (setting 'hidden')`**（真 bug，节点其实已入库）：`renderList()` 有节点时用 `box.innerHTML` 整体重写列表，把同在一个容器里的空态占位 `#empty` 一起销毁；下一次渲染 `$('#empty')` 得到 `null`，`empty.hidden = true` 抛 TypeError。这个异常在 `renderAll()` 内部，被 `importSubscription()` 的 catch 吞掉，界面提示成「订阅解析失败」——用户以为订阅坏了，反复重导。现在每次渲染先把 `#empty` 摘下、渲染完放回，真丢了动态重建（含 tips 文案）。
+- **逐节点探针开局假 502**：真机实测内核就绪顺序是 `9090 控制器 → mixed/listener → 2MB 规则集`，而 `waitCoreReady()` 只看进程存活。探针抢在窗口内会被内核回 `HTTP 502`，单节点只采一次就直接判「节点失效 / 被墙 / 参数不符」。同一份配置在手机上稳定运行后 `20000` 端口连续 10/10 返回 `204`，证明节点本身没问题。现在新起内核后 `warmListeners()` 用第一个节点端口打真实请求焐热（4 秒硬上限），`testOne()` 对 `502/504` 额外重试一次（连接超时/拒绝不重试）。
+- **新增扫码导入**：导入面板多一个「扫码」页签，原生用 `zxing-android-embedded` 的 `CaptureActivity` 取景识别。扫到 `ss:// vmess:// vless:// trojan://` 直接加入；扫到 `http(s)://` 订阅地址则填入「订阅地址」页签等用户点拉取（不替用户花流量）；扫到整段订阅内容放进「批量链接」。
+- **错误口径修正**：`importSubscription()` 把「内容解析失败」和「导入成功后界面刷新失败」分开提示，不再用一句话盖住两种原因。
+- **测试**：`test-web-boot.js` 9 条新增回归，两处关键修复都做过反向验证（还原后必红，报错文案与用户截图逐字一致）。
+- **文档校正**：`android/README.md` 的「已验证/未验证」按真机实测重写；「VPN 需自行编译 libcore.aar」的过时说法改为「已接入 mihomo.aar，但真机接管全机流量未实测」；补记「App 被杀后孤儿内核占端口导致新配置静默不生效」这一已知限制。
+
+## Android 1.2.1
+
+修 1.2.0 发出去的界面故障：`fillSettings()` 里被写坏的 `var btn = $('#btnTheme')` 在 boot 阶段抛 `ReferenceError`，导致状态轮询从未启动、「更多」面板永远打不开；补 `MihomoCore.status()` 的 `vpnAvailable` 字段（缺字段会让 VPN 按钮永远置灰）；新增 jsdom 冒烟 `test-web-boot.js`。详见 `android/README.md`。
+
+## Android 1.2.0
+
+安卓侧对齐桌面 1.7.x 的第一批：自定义站点（`DOMAIN-SUFFIX,…,PROXY` + 境外 DoH 策略）、保存后自动重建内核、20 项配置生成回归。详见 `android/README.md`。
+
 ## 1.7.1
 
 把 1.7.0 记下来的三条 P2 清掉，其中一条（自定义站点）真影响使用。
