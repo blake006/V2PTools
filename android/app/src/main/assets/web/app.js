@@ -665,7 +665,8 @@
     var cap = (window.V2PConfigGen && V2PConfigGen.MAX_PROXIES) || 400;
     return state.nodes.slice(0, cap).map(function (n) {
       return n.type + ':' + n.server + ':' + n.port;
-    }).join(',') + '|' + state.settings.routeMode + '|' + state.settings.mixedPort;
+    }).join(',') + '|' + state.settings.routeMode + '|' + state.settings.mixedPort +
+      '|' + (state.settings.forceProxyDomains || []).join(',');
   }
 
   /** 等内核真正就绪：1.0.4 起启动改在服务线程里做，core.start 返回时进程还没起来 */
@@ -700,7 +701,8 @@
         routeMode: state.settings.routeMode,
         mixedPort: state.settings.mixedPort,
         ctlPort: state.settings.ctlPort,
-        listenerBase: state.settings.listenerBase
+        listenerBase: state.settings.listenerBase,
+        forceProxyDomains: state.settings.forceProxyDomains || []
       });
     } catch (e) {
       toast('配置生成失败：' + e.message, 'err');
@@ -731,6 +733,22 @@
     }
     state.coreSig = sig;
     return true;
+  }
+
+  /** 规则变更后重开代理：内核一旦起来就按旧规则跑，必须 stop → start 才生效 */
+  function restartCoreSoon() {
+    (async function () {
+      try {
+        var st = await call('core.status', {}, 8000);
+        if (!st || !st.running) return; // 没在跑：下次开局自然用新配置
+        var useVpn = !!(st.vpnRunning || (state.proxy && state.proxy.vpnRunning));
+        await call('core.stop', {}, 10000);
+        await startProxy(useVpn);
+        toast('已按新规则重开，自定义站点立即生效', 'ok', 3000);
+      } catch (e) {
+        toast('重开失败：' + e.message + '，请手动关闭再开启代理', 'err', 6000);
+      }
+    })();
   }
 
   function setProgress(done, total, text) {
@@ -893,6 +911,7 @@
         mixedPort: state.settings.mixedPort,
         ctlPort: state.settings.ctlPort,
         listenerBase: state.settings.listenerBase,
+        forceProxyDomains: state.settings.forceProxyDomains || [],
         // VPN 模式要生成 tun 段（含 dns-hijack），fd 由原生侧运行时注入
         enableTun: !!useVpn
       });
@@ -1415,7 +1434,7 @@
     $('#setSpeedBytes').value = Math.round((state.settings.speedBytes || 5000000) / 1000000);
     var siEl = $('#setSyncInterval');
     if (siEl) siEl.value = String(state.settings.syncInterval || 0);
-    var btn = $('#btnTheme');
+    var fdEl = $('#btnTheme');
     if (btn) {
       var tm = state.settings.theme;
       btn.textContent = tm === 'system' ? '跟随系统' : tm === 'light' ? '浅色' : '深色';

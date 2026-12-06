@@ -63,5 +63,29 @@ ok('截断标记为 true', big.truncated === true);
 ok('返回总数与使用数', big.total === 900 && big.used === cg.MAX_PROXIES, big.total + '/' + big.used);
 ok('YAML 体积可控（< 1MB）', Buffer.byteLength(big.yaml, 'utf8') < 1024 * 1024, (Buffer.byteLength(big.yaml, 'utf8') / 1024).toFixed(0) + 'KB');
 
+// ---- 自定义站点（强制走节点）----
+// 桌面端 1.0.6 踩过：force 规则排在 RULE-SET,cn-domain 之后等于没加，
+// 因为 cn-domain 里就有 minimax.io 之类的 DIRECT 条目。
+console.log('自定义站点');
+const withForce = cg.buildMihomoConfig({
+  nodes: nodes.slice(0, 3),
+  routeMode: 'bypass-cn',
+  mixedPort: 7890,
+  ctlPort: 9090,
+  forceProxyDomains: ['*.minimax.io', '.Hailuo.ai', 'minimax.io', '', '  ']
+});
+const fRules = withForce.config.rules;
+ok('归一化去 *./前导点/去重', JSON.stringify(withForce.config.rules.slice(0, 2)) === JSON.stringify(['DOMAIN-SUFFIX,minimax.io,PROXY', 'DOMAIN-SUFFIX,Hailuo.ai,PROXY']), JSON.stringify(fRules.slice(0, 3)));
+ok('force 规则排在 CN 直连之前', fRules[0].startsWith('DOMAIN-SUFFIX,') && fRules.findIndex((r) => r.startsWith('RULE-SET,cn-domain')) === 2);
+ok('force 规则目标为 PROXY', fRules.filter((r) => r.startsWith('DOMAIN-SUFFIX,')).every((r) => r.endsWith(',PROXY')));
+ok('DNS 策略按 +.域名 生成', withForce.config.dns['nameserver-policy']['+.minimax.io'].length === 2, JSON.stringify(Object.keys(withForce.config.dns['nameserver-policy'] || {})));
+ok('TUN/普通模式都带 tun 段', typeof withForce.config.tun === 'object');
+
+const globalForce = cg.buildMihomoConfig({ nodes: nodes.slice(0, 2), routeMode: 'global', mixedPort: 7890, ctlPort: 9090, forceProxyDomains: ['minimax.io'] });
+ok('全局模式规则不额外加 force（全量已走 PROXY）', JSON.stringify(globalForce.config.rules) === JSON.stringify(['MATCH,PROXY']), globalForce.config.rules.join(' | '));
+ok('全局模式仍保留 DNS 策略（防污染地址）', !!(globalForce.config.dns['nameserver-policy'] && globalForce.config.dns['nameserver-policy']['+.minimax.io']));
+
+const noForce = cg.buildMihomoConfig({ nodes: nodes.slice(0, 2), routeMode: 'bypass-cn', mixedPort: 7890, ctlPort: 9090, forceProxyDomains: [] });
+ok('无自定义站点时不产生多余规则', noForce.config.rules.length === 3 && noForce.config.dns['nameserver-policy'] === undefined, noForce.config.rules.join(' | '));
 console.log('\n结果：' + pass + ' 通过，' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

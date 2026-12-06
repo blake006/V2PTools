@@ -326,6 +326,8 @@ textarea:focus, input:focus { border-color: var(--accent); }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .field span { font-size: 13px; color: var(--dim); flex: 0 0 auto; }
 .field input { width: 120px; text-align: right; }
+.field.col { flex-direction: column; align-items: stretch; }
+.field.col textarea { width: 100%; min-height: 64px; text-align: left; }
 
 .hint { font-size: 11.5px; color: var(--faint); line-height: 1.5; margin-top: 7px; }
 

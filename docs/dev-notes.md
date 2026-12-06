@@ -233,3 +233,29 @@ node _tools\asar-pack.js _src168 _build\app-X.Y.Z.asar
 | `electron/lib/netGuard.js` | — | 断网残留体检（`netguard` 自检） |
 | `renderer/app.js` | 3682 | 界面状态机、节点表（窗口化）、TUN 入口与提示 |
 | `scripts/update-components.js` | — | 内核/规则更新、`--verify` 守卫、失败回滚 |
+---
+
+## 六、安卓侧：android 分支（1.2.0）
+
+**分支策略**：桌面改动继续走 `main` + tag + Release；安卓长期在 `android` 分支迭代。
+`.github/workflows/android-dev.yml` 在每次推送时出 debug APK，产物只进 Actions artifact 与滚动
+prerelease（tag `android-dev`），**不碰正式 Release**；不读签名 secrets，所以 debug 包不能覆盖安装现网正式版。
+
+**两套 UI 是分开的**：安卓前端在 `android/app/src/main/assets/web/{app.js,index.html,style.css}`，
+独立实现（单页 + 底部面板），与桌面 `renderer/` 不共享代码。`android/scripts/sync-web.js` 只同步纯逻辑：
+`filter.js`、`merge.js`、`parser.js`、`ruleFormat.js`、`clash.js`、`js-yaml.min.js` 与三份规则文件。
+改桌面界面不会影响安卓，反之亦然——**别指望拷文件同步**。
+
+**自定义站点（1.2.0 补齐，此前安卓完全没有这个能力）**
+
+- 生成点：`assets/web/vendor/configgen.js` → `buildRouting(routeMode, forceProxyDomains)`
+- 规则顺序：`DOMAIN-SUFFIX,<域名>,PROXY` 必须排在 `RULE-SET,cn-domain,DIRECT` **之前**；
+  顺序反了等于没加，因为 `cn-domain` 里本身就有 `minimax.io` 之类的 DIRECT 条目（桌面 1.0.6 踩过）
+- DNS：同一批域名写进 `dns.nameserver-policy` 的 `+.<域名>` → 境外 DoH；
+  全局模式下不加 force 规则（全量已走 PROXY），但**仍保留 DNS 策略**——redir-host 下域名是本地解析，被污染照样不通
+- 生效路径：`#btnSaveSettings` → 归一化去重（去 `*.`、前导点）→ `state.coreSig = ''` → `restartCoreSoon()`
+  → `core.stop` 后按 `core.status().vpnRunning` 决定 `startProxy(true/false)`
+- `coreSignature()` 已把域名列表拼进签名，漏了这步会出现「设置保存了但内核没重建」
+
+**测试入口**：`node android/scripts/test-configgen.js`（20 项，含 8 条自定义站点）、
+`node android/scripts/test-web-bundle.js`（28 项，模拟 WebView 加载顺序）

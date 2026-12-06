@@ -193,6 +193,11 @@
         <option value="720">每 12 小时</option>
         <option value="1440">每天</option>
       </select></label>
+      <div class="field col">
+        <span>自定义站点（强制走节点）</span>
+        <textarea id="setForceDomains" rows="3" placeholder="一行一个域名，如 minimax.io"></textarea>
+        <div class="hint">这些站点不论分流方式如何都走节点，并改用境外 DNS 解析</div>
+      </div>
       <button class="btn full" id="btnTheme">切换浅色</button>
       <button class="btn full" id="btnSaveSettings">保存设置</button>
     </div>

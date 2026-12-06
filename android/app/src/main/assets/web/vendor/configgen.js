@@ -86,9 +86,32 @@
     return proxy;
   }
 
-  function buildRouting(routeMode) {
+  /** 自定义站点：去 *. / 前导点、trim、去重（mihomo 只认 DOMAIN-SUFFIX） */
+  function normalizeForceDomains(list) {
+    var seen = {};
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (x) {
+      var d = String(x == null ? '' : x).trim().replace(/^\*\./, '').replace(/^\./, '');
+      if (!d || seen[d]) return;
+      seen[d] = 1;
+      out.push(d);
+    });
+    return out;
+  }
+
+  function buildRouting(routeMode, forceProxyDomains) {
     var mode = ROUTE_MODES[routeMode] ? routeMode : 'global';
-    if (mode === 'global') return { providers: null, rules: ['MATCH,PROXY'] };
+    // 自定义站点的 DNS 策略与分流方式无关：全局模式虽然全量走节点，
+    // redir-host 下域名仍是本地解析，被污染的地址会让「已连上但不通」
+    var force = normalizeForceDomains(forceProxyDomains);
+    var nameserverPolicy = null;
+    if (force.length) {
+      nameserverPolicy = {};
+      force.forEach(function (d) {
+        nameserverPolicy['+.' + d] = ['https://dns.google/dns-query', 'https://cloudflare-dns.com/dns-query'];
+      });
+    }
+    if (mode === 'global') return { providers: null, rules: ['MATCH,PROXY'], nameserverPolicy: nameserverPolicy, forceDomains: force };
 
     var need = mode === 'bypass-cn' ? ['cn-domain', 'cn-cidr'] : ['gfw-domain'];
     var providers = {};
@@ -101,11 +124,16 @@
         path: './rules/' + meta.file
       };
     });
+    // 自定义站点必须排在 CN 直连规则之前：cn-domain 里本身就有 minimax.io 之类的 DIRECT，
+    // 顺序反了就会出现「界面上加了站点、实际仍然直连」—— 桌面端踩过这个坑（1.0.6）
+    var forceRules = force.map(function (d) { return 'DOMAIN-SUFFIX,' + d + ',PROXY'; });
+
     var rules =
       mode === 'bypass-cn'
-        ? ['RULE-SET,cn-domain,DIRECT', 'RULE-SET,cn-cidr,DIRECT', 'MATCH,PROXY']
-        : ['RULE-SET,gfw-domain,PROXY', 'MATCH,DIRECT'];
-    return { providers: providers, rules: rules };
+        ? forceRules.concat(['RULE-SET,cn-domain,DIRECT', 'RULE-SET,cn-cidr,DIRECT', 'MATCH,PROXY'])
+        : forceRules.concat(['RULE-SET,gfw-domain,PROXY', 'MATCH,DIRECT']);
+
+    return { providers: providers, rules: rules, nameserverPolicy: nameserverPolicy, forceDomains: force };
   }
 
   /**
@@ -154,7 +182,7 @@
       });
     });
 
-    var routing = buildRouting(routeMode);
+    var routing = buildRouting(routeMode, opts.forceProxyDomains);
 
     var config = {
       'mixed-port': mixedPort,
@@ -189,6 +217,7 @@
     };
 
     if (routing.providers) config['rule-providers'] = routing.providers;
+    if (routing.nameserverPolicy) config.dns['nameserver-policy'] = routing.nameserverPolicy;
 
     // TUN：仅在拿到 VpnService 的 fd 时才启用
     if (opts.enableTun) {
