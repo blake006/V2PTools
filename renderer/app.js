@@ -1955,8 +1955,14 @@ async function enableSystemProxyById(id, mode) {
       return;
     }
     renderProxyState(st);
-    toast(`系统代理已开启 → 127.0.0.1:${st.gateway.port}`, 'ok');
-    setStatus(`系统代理已开启，出口节点：${n.name || n.server}`);
+    // TUN 下没有「系统代理端口」这回事，提示文案要分开，别把接管方式说错
+    toast(
+      mode === 'tun'
+        ? `TUN 全局已接管，出口节点：${n.name || n.server}`
+        : `系统代理已开启 → 127.0.0.1:${st.gateway.port}`,
+      'ok'
+    );
+    setStatus(mode === 'tun' ? `TUN 全局已接管，出口节点：${n.name || n.server}` : `系统代理已开启，出口节点：${n.name || n.server}`);
     // 机器上还开着别的代理软件时，系统代理可能被它们抢走或用 TUN 绕过 —— 直接说出来
     if (st.conflicts && st.conflicts.hasConflict) {
       const c = st.conflicts;
@@ -1972,8 +1978,9 @@ async function enableSystemProxyById(id, mode) {
         toast('检测到 ' + c.summary + '。只要代理正常可以忽略，本次不再提示', 'warn', 6000);
       }
     }
-    // 全局模式下国内网站/本地服务也会走节点，容易变慢或报错，提醒一次
-    if (state.settings.routeMode === 'global' && !sessionStorage.getItem('v2p.globalTip')) {
+    // 全局模式下国内网站/本地服务也会走节点，容易变慢或报错，提醒一次。
+    // TUN 模式固定就是全局（用户明确要「TUN 全走代理」），不再拿这条打扰他
+    if (mode !== 'tun' && st.gateway && st.gateway.routeMode === 'global' && !sessionStorage.getItem('v2p.globalTip')) {
       sessionStorage.setItem('v2p.globalTip', '1');
       setTimeout(() => {
         toast('全局模式：国内网站也会走节点。如果某些软件连不上（如本地服务、国内 API），切「绕过大陆」试试', 'warn', 9000);

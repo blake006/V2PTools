@@ -11,7 +11,7 @@ const os = require('os');
 const https = require('https');
 const { execFileSync } = require('child_process');
 
-const VERSION = process.env.MIHOMO_VERSION || 'v1.19.33';
+const VERSION = process.env.MIHOMO_VERSION || 'v1.19.34';
 const ASSET = `mihomo-windows-amd64-${VERSION}.zip`;
 const MIRRORS = [
   `https://ghfast.top/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${ASSET}`,

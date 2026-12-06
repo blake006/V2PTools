@@ -106,6 +106,32 @@ function httpGet(port, urlPath, timeout = 1200, host = '127.0.0.1') {
   });
 }
 
+/** PATCH/PUT 到内核控制器：用于关闭 TUN（让 wintun 体面退场，别把网卡留在 Disabled） */
+function httpRequest(port, method, urlPath, body, timeout = 1500, host = '127.0.0.1') {
+  return new Promise((resolve, reject) => {
+    const payload = body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+    const req = http.request(
+      {
+        host,
+        port,
+        path: urlPath,
+        method,
+        timeout,
+        headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {},
+      },
+      (res) => {
+        let out = '';
+        res.on('data', (c) => (out += c));
+        res.on('end', () => resolve({ status: res.statusCode, body: out }));
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 function tcpAlive(port, timeout = 800, host = '127.0.0.1') {
   return new Promise((resolve) => {
     const sock = net.connect({ host, port });
@@ -156,6 +182,60 @@ function reviveTunAdapter(name = 'V2PTools') {
   });
 }
 
+
+/**
+ * 读取 TUN 是否「真的生效」——不看内核日志，只看系统事实。
+ *
+ * 内核日志打出 `[TUN] Tun adapter listening at ...` 只代表它自己开好了会话；
+ * 网卡被系统禁用时，IP 和路由根本不会落到系统上，流量照样走物理网卡直连。
+ * 判据三条，缺一条就算没生效：
+ *   ① 网卡状态 Up
+ *   ② 198.18.0.1/30 挂在网卡上
+ *   ③ 存在覆盖默认流量的路由（0/1、128/1 或 0.0.0.0/0）
+ */
+function inspectTun(name = 'V2PTools') {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve({ ok: true, detail: 'skipped' });
+    const ps = [
+      `$a = Get-NetAdapter -Name '${name}' -ErrorAction SilentlyContinue`,
+      `if (-not $a) { '{"exists":false,"status":"absent","ip":"","routes":0}'; exit 0 }`,
+      `$ip = (Get-NetIPAddress -InterfaceAlias '${name}' -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" }) -join ','`,
+      `$rt = (Get-NetRoute -InterfaceAlias '${name}' -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -match '^(0\\.0\\.0\\.0|128\\.0\\.0\\.0)/' } | Measure-Object).Count`,
+      `'{"exists":true,"status":"' + $a.Status + '","ip":"' + $ip + '","routes":' + $rt + '}'`,
+    ].join('; ');
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 20000, windowsHide: true }, (err, stdout) => {
+      const raw = String(stdout || '').trim();
+      let j = null;
+      try {
+        j = JSON.parse(raw);
+      } catch (e) {}
+      if (!j) return resolve({ ok: false, detail: raw || (err && err.message) || 'inspect-failed' });
+      const ok = j.exists === true && j.status === 'Up' && /198\.18\.0\.1/.test(String(j.ip || '')) && Number(j.routes) > 0;
+      resolve({ ok, detail: `${j.status} ip=${j.ip || '无'} routes=${j.routes}`, status: j.status, ip: j.ip, routes: j.routes });
+    });
+  });
+}
+
+/**
+ * 重建设备：把停在 CM_PROB_DISABLED 的 wintun 设备整个删掉，交给内核下次新建。
+ * 只有提权实例能删；失败只回报，不抛错。
+ */
+function resetTunDevice() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve({ ok: true, detail: 'skipped' });
+    const ps = [
+      // 只删 mihomo 自己的 wintun 设备（描述为 Meta Tunnel），别碰其它客户端的隧道网卡
+      `$d = Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\\WINTUN*' -and $_.FriendlyName -eq 'Meta Tunnel' }`,
+      `$n = 0`,
+      `foreach ($x in $d) { try { & pnputil /remove-device "$($x.InstanceId)" | Out-Null; $n++ } catch {} }`,
+      `'removed=' + $n`,
+    ].join('; ');
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 30000, windowsHide: true }, (err, stdout) => {
+      const out = String(stdout || '').trim();
+      resolve({ ok: /removed=[1-9]/.test(out), detail: out || (err && err.message) || '' });
+    });
+  });
+}
 
 /** 优先使用期望端口，被占用则向后找可用端口 */
 async function pickPort(preferred) {
@@ -439,6 +519,7 @@ class Gateway {
     this.tunMode = !!opts.tun;
     this.lastError = '';
     this.degraded = false;
+    this.tunHealth = null;
 
     // TUN 模式：先把可能被系统禁用的虚拟网卡拉起来。强杀/掉电后 wintun 适配器会停在
     // Disabled，内核只会 attach 失败，表现为「界面显示 TUN 已开、实际全走直连」。
@@ -518,7 +599,76 @@ class Gateway {
 
     this.running = true;
     this.startedAt = Date.now();
+
+    // TUN 模式必须在「内核说起来了」之后再验一遍系统事实，否则会出现
+    // 「界面显示 TUN 已接管、实际全走直连」的假成功（1.6.8 实测踩到）。
+    if (this.tunMode && !opts.__tunRetry) {
+      await this.ensureTunEffective(node, opts);
+    }
     return { port: this.port, ctlPort: this.ctlPort };
+  }
+
+  /**
+   * TUN 生效自愈阶梯（每级都实测，不猜）：
+   *   0 直接体检
+   *   1 启用被禁用的网卡后再体检
+   *   2 重启内核（在已启用的网卡上重新下发 IP / 路由）
+   *   3 删掉坏设备 + 重启内核（wintun 新建）
+   * 全失败则记录 tunHealth=false，由上层决定回退系统代理，绝不谎报已接管。
+   */
+  async ensureTunEffective(node, opts = {}) {
+    const port = this.port;
+    const routeMode = this.routeMode;
+    let health = await inspectTun();
+    this.diag('TUN 自检：' + health.detail);
+    this.onLog('TUN 生效自检：' + health.detail);
+    if (health.ok) {
+      this.tunHealth = health;
+      return health;
+    }
+
+    await reviveTunAdapter();
+    health = await inspectTun();
+    this.diag('启用网卡后：' + health.detail);
+    if (health.ok) {
+      this.tunHealth = health;
+      this.onLog('TUN 生效自检：启用网卡后已生效');
+      return health;
+    }
+
+    for (let round = 1; round <= 2; round += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.stop({ silent: true });
+      if (round === 2) {
+        // eslint-disable-next-line no-await-in-loop
+        const rs = await resetTunDevice();
+        this.onLog('TUN 修复：重建设备 ' + rs.detail);
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await this.start(node, { ...opts, port, routeMode, tun: true, __tunRetry: true });
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, 1200));
+      // eslint-disable-next-line no-await-in-loop
+      health = await inspectTun();
+      this.diag(`第 ${round} 轮重启后：` + health.detail);
+      this.onLog(`TUN 修复第 ${round} 轮：` + health.detail);
+      if (health.ok) {
+        this.tunHealth = health;
+        return health;
+      }
+    }
+
+    this.tunHealth = health;
+    this.diag('修复失败：' + health.detail);
+    this.onLog('TUN 修复失败：' + health.detail);
+    return health;
+  }
+
+  /** 诊断日志：TUN 这类「内核说成功、系统没生效」的问题必须留证据 */
+  diag(msg) {
+    try {
+      fs.appendFileSync(path.join(this.dataDir, 'tun-diag.log'), `${new Date().toISOString()} ${msg}\n`);
+    } catch (e) {}
   }
 
   async waitReady(timeout) {
@@ -651,6 +801,14 @@ class Gateway {
     const proc = this.proc;
     this.proc = null;
     this.running = false;
+    // 先让内核自己关掉 TUN 再退：直接 TerminateProcess 会把 wintun 网卡留在
+    // Disabled，下次启动就是「界面显示已接管、实际直连」的经典现场。
+    if (proc && this.tunMode && this.ctlPort) {
+      try {
+        await httpRequest(this.ctlPort, 'PATCH', '/configs', { tun: { enable: false } }, 1200);
+        await new Promise((r) => setTimeout(r, 350));
+      } catch (e) {}
+    }
     if (proc) {
       try {
         proc.removeAllListeners('exit');
@@ -688,6 +846,8 @@ class Gateway {
       pid: this.proc ? this.proc.pid : 0,
       routeMode: this.routeMode,
       tunMode: !!this.tunMode,
+      // TUN 实际生效状态（网卡 Up + 198.18.0.1 + 默认路由）；非 TUN 时为 null
+      tunHealth: this.tunMode ? this.tunHealth || null : null,
       routeLabel: (ROUTE_MODES[this.routeMode] || ROUTE_MODES.global).label,
       node: this.node
         ? { id: this.node.id, name: this.node.name, type: this.node.type, server: this.node.server, port: this.node.port }

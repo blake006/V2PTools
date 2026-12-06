@@ -2,6 +2,18 @@
 
 版本号规则见 README「版本号」：patch 位只到 9，`.9` 之后进位到下一个 minor 的 `.0`，不产生 `.10`。
 
+## 1.6.9
+
+把「TUN 能开、重启后开不起来」拆到底：上一版只做到「启用网卡」，这一版加上了「不认内核日志、只认系统事实」的校验与自愈，并修掉提权重启时新旧实例互相顶掉的问题。
+
+- **提权重启的交接竞态**：旧实例还握着单实例锁时新实例冷启动抢锁失败 → `app.exit(0)`，旧实例随后也退，最后「一个都不剩」（实测进程数 0 持续 15 秒，就是用户说的「点了 TUN 程序没了」）。现在新实例带 `--relaunch-takeover` 启动并分段重试抢锁（最多 6 秒），旧实例在拉起成功后先 `releaseSingleInstanceLock()` 再退出。复测：返回 `{ok:true}` 后新实例接管、进程数稳定 4 个。
+- **TUN 生效校验（不再相信内核日志）**：内核打印 `[TUN] Tun adapter listening at ...` 并不等于生效——网卡被系统禁用时，IP 和路由根本不会落到系统上，流量照样走物理网卡。现在启动后按三条系统事实校验：网卡 `Up`、`198.18.0.1/30` 在网卡上、存在覆盖默认流量的路由；任一条不满足即判定未生效。
+- **三级自愈阶梯**：① 启用被禁用的网卡 → ② 重启内核（在已启用的网卡上重新下发 IP / 路由）→ ③ 删除停在 `CM_PROB_DISABLED` 的 wintun 设备再重启内核。实测：人为 `Disable-NetAdapter V2PTools` 后启动，第 ① 级只到 `Disconnected`（无 IP、无路由，不够），第 ② 级恢复成 `Up + 198.18.0.1/30 + 2 条默认路由`，出口回到节点 IP。全过程写在 `<userData>\gateway\tun-diag.log`。
+- **假成功不再谎报**：三级都失败时停内核并回错给界面，不再出现「界面显示 TUN 已接管、实际全走直连」。
+- **TUN 固定全局**：TUN 语义就是整机全走代理，TUN 下强制 `mode: rule` + 单条 `MATCH,PROXY`（实测生成的 `gateway.yaml` 已无 `cn-domain` / `cn-cidr` 引用）；系统代理模式仍按用户选的分流模式，自定义站点规则（`forceProxyDomains` / `overseasDnsDomains`）两种模式都保留。
+- **停内核先关 TUN**：`stop()` 先 `PATCH /configs {"tun":{"enable":false}}` 让 wintun 体面退场再杀进程，降低网卡停在 `Disabled` 的概率。
+- **仓库维护**：`scripts/fetch-core.js` 默认内核版本对齐 `v1.19.34`；`package.json` 补回 `devDependencies`（与 `package-lock.json` 一致，干净克隆可 `npm ci`）；`.gitignore` 补 `vendor/*.bak`。
+
 ## 1.6.8
 
 「TUN 能开、重启后开不起来」修掉了，顺带补掉两处会把用户晾在那里的交互。

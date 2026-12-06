@@ -143,8 +143,26 @@ let pendingGuardNotice = null;
 /**
  * 单实例锁：多开会抢 7890 端口和系统代理，第二个实例开代理必然失败。
  * 第二次启动直接把已有窗口叫到前面（含「窗口在但没显示」的情况）。
+ *
+ * 提权重启的交接不能只靠运气：旧实例要 `releaseSingleInstanceLock()` 之后才退，
+ * 而新进程往往在旧实例还没放锁时就抢锁失败 → 新进程 `app.exit(0)`、旧进程也退，
+ * 最后「一个都不剩」。这是 1.6.7 以前「点了 TUN 程序直接消失」的真正成因。
+ * 所以新进程带 `--relaunch-takeover` 时，抢不到锁要重试到旧实例退出为止。
  */
-const gotLock = app.requestSingleInstanceLock();
+const TAKEOVER = process.argv.includes('--relaunch-takeover');
+let gotLock = app.requestSingleInstanceLock();
+if (!gotLock && TAKEOVER) {
+  const deadline = Date.now() + 6000;
+  while (!gotLock && Date.now() < deadline) {
+    try {
+      // 同步小睡：此刻 Electron 还没 ready，没有窗口，阻塞主线程不会造成界面卡顿
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+    } catch (e) {
+      // 极老的内核不支持 Atomics.wait 时退化成忙等
+    }
+    gotLock = app.requestSingleInstanceLock();
+  }
+}
 if (!gotLock) {
   app.exit(0);
 } else {
@@ -849,7 +867,9 @@ async function enableSystemProxy(nodeId, mode = 'system') {
 
   const s = currentSettings();
   const wantPort = Number(s.systemProxyPort) || DEFAULT_PORT;
-  const routeMode = ROUTE_MODES[s.routeMode] ? s.routeMode : 'global';
+  // TUN 语义就是「整机全走代理」：TUN 下强制全局分流，系统代理模式才沿用用户选的分流模式。
+  // 用户自定义站点规则（forceProxyDomains / overseasDnsDomains）在两种模式下都保留。
+  const routeMode = wantTun ? 'global' : ROUTE_MODES[s.routeMode] ? s.routeMode : 'global';
   const bypass = s.systemProxyBypass && String(s.systemProxyBypass).trim() ? String(s.systemProxyBypass).trim() : DEFAULT_BYPASS;
 
   const sameNode = gateway.running && gateway.node && gateway.node.id === node.id;
@@ -870,6 +890,13 @@ async function enableSystemProxy(nodeId, mode = 'system') {
   if (wantTun) {
     // TUN 已经在网卡层接管全部流量，再挂系统代理就是双重代理，必须还原掉
     await sysproxy.restore().catch(() => {});
+    // 内核说起来了不代表 TUN 真接管：网卡被禁用时内核照样打印 listening，
+    // 而系统里没有 198.18.0.1、没有路由，流量全走直连。这种「假成功」必须当场拆穿。
+    const th = gateway.status().tunHealth;
+    if (!th || !th.ok) {
+      await gateway.stop().catch(() => {});
+      throw new Error('TUN 未能真正接管流量（' + ((th && th.detail) || '网卡未生效') + '），已停止内核；请改用系统代理或重启系统后再试');
+    }
   } else {
     try {
       await sysproxy.apply({ port: gateway.port, bypass, winhttp: !!s.systemProxyWinhttp });
@@ -1853,10 +1880,10 @@ ipcMain.handle('app:relaunch-elevated', async () => {
   if (process.platform !== 'win32') return { ok: false, error: '仅支持 Windows' };
   const exe = process.execPath;
   const args = process.argv.slice(1).filter((a) => a && !a.startsWith('--'));
-  const argStr = args.map((a) => `'${String(a).replace(/'/g, "''")}'`).join(' ');
-  const inner = args.length
-    ? `Start-Process -FilePath '${exe}' -ArgumentList ${argStr} -Verb RunAs`
-    : `Start-Process -FilePath '${exe}' -Verb RunAs`;
+  // 带上接管标记：新实例抢单实例锁失败时会重试，避免「旧实例已退、新实例也没起来」
+  const passArgs = [...args, '--relaunch-takeover'];
+  const argStr = passArgs.map((a) => `'${String(a).replace(/'/g, "''")}'`).join(' ');
+  const inner = `Start-Process -FilePath '${exe}' -ArgumentList ${argStr} -Verb RunAs`;
   // UAC 被取消时 Start-Process 会抛错。以前的写法把错误整个吞掉、还无条件 app.quit()，
   // 结果就是「点了 TUN，程序直接消失，也没人告诉用户为什么」。这里必须区分成败：
   // 失败就留在当前实例（系统代理仍在，不会断网），把原因回给渲染层去提示。
@@ -1876,8 +1903,13 @@ ipcMain.handle('app:relaunch-elevated', async () => {
     const msg = res.stderr.trim().split(/\r?\n/).filter(Boolean).pop() || '提权启动被取消或失败';
     return { ok: false, error: msg };
   }
+  // 交接：先显式放锁，再退出。新实例同时带 --relaunch-takeover 兜底重试，
+  // 两道保险保证「旧的退了、新的接得上」，不会两边都消失。
   quitting = true;
-  setTimeout(() => app.quit(), 300);
+  try {
+    app.releaseSingleInstanceLock();
+  } catch (e) {}
+  setTimeout(() => app.quit(), 250);
   return { ok: true };
 });
 
