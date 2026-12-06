@@ -200,6 +200,79 @@ w.setTimeout(async () => {
     ok('机场不返回 userinfo 时不产生假数据',
       empty && empty.total === 0 && empty.expire === 0 && empty.used === undefined);
 
+    /* ---------- A1：VPN 设置面板 ---------- */
+    var saved = {};
+    w.Native = {
+      invoke: function (method, argsJson, cb) {
+        var a = {};
+        try { a = JSON.parse(argsJson || '{}'); } catch (e) {}
+        var out = { ok: false, error: 'unsupported:' + method };
+        if (method === 'vpn.apps') {
+          out = {
+            ok: true, apps: [
+              { p: 'com.example.browser', n: '测试浏览器', s: 0 },
+              { p: 'com.android.settings', n: '系统设置', s: 1 }
+            ]
+          };
+        } else if (method === 'store.set') {
+          saved[a.key] = a.value;
+          out = { ok: true };
+        } else if (method === 'store.get') {
+          out = { ok: true, value: null };
+        } else if (method === 'core.status') {
+          out = { ok: true, running: false };
+        }
+        if (w.__resolve) w.__resolve(cb, JSON.stringify(out));
+      }
+    };
+
+    click('#btnMore');
+    click('#btnVpnSettings');
+    await new Promise(function (r) { w.setTimeout(r, 80); });
+
+    var listTxt = doc.querySelector('#appList').textContent || '';
+    ok('VPN 设置能列出应用', listTxt.indexOf('测试浏览器') >= 0, listTxt.slice(0, 80));
+    ok('默认隐藏系统应用', listTxt.indexOf('系统设置') < 0, listTxt.slice(0, 80));
+
+    var appCb = doc.querySelector('#appList input[data-pkg="com.example.browser"]');
+    ok('应用行带勾选框', !!appCb);
+    if (appCb) {
+      appCb.checked = true;
+      appCb.dispatchEvent(new w.Event('change', { bubbles: true }));
+    }
+    await new Promise(function (r) { w.setTimeout(r, 380); });
+    var s1 = saved['settings'] ? JSON.parse(saved['settings']) : {};
+    ok('勾选应用写进设置', (s1.vpnPkgs || []).indexOf('com.example.browser') >= 0, JSON.stringify(s1.vpnPkgs));
+
+    click('#pkgModeSeg button[data-pmode="include"]');
+    await new Promise(function (r) { w.setTimeout(r, 380); });
+    var s2 = saved['settings'] ? JSON.parse(saved['settings']) : {};
+    ok('切换为「仅选中」并持久化', s2.vpnPkgMode === 'include', String(s2.vpnPkgMode));
+    ok('「仅选中」时提示已选数量',
+      (doc.querySelector('#pkgHint').textContent || '').indexOf('已选 1') >= 0,
+      doc.querySelector('#pkgHint').textContent);
+
+    var mtuEl = doc.querySelector('#inpMtu');
+    mtuEl.value = '999';
+    mtuEl.dispatchEvent(new w.Event('change', { bubbles: true }));
+    ok('MTU 低于下限被夹到 1280', mtuEl.value === '1280', mtuEl.value);
+
+    var ipv6El = doc.querySelector('#chkIpv6');
+    ipv6El.checked = true;
+    ipv6El.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise(function (r) { w.setTimeout(r, 380); });
+    var s3 = saved['settings'] ? JSON.parse(saved['settings']) : {};
+    ok('IPv6 开关持久化', s3.vpnIpv6 === true, String(s3.vpnIpv6));
+
+    // 接管方式：默认 vpn，切到 local 后要把主开关指向本地代理
+    click('#sheetVpn .sheet-mask');
+    click('#vpnModeSeg button[data-vmode="local"]');
+    await new Promise(function (r) { w.setTimeout(r, 380); });
+    var s4 = saved['settings'] ? JSON.parse(saved['settings']) : {};
+    ok('接管方式可切到本地代理', s4.vpnMode === 'local', String(s4.vpnMode));
+    var localActive = doc.querySelector('#vpnModeSeg button[data-vmode="local"]').classList.contains('active');
+    ok('本地代理选项高亮', localActive);
+
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

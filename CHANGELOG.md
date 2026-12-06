@@ -5,6 +5,20 @@
 > `1.7.x` 是桌面（main 分支）；`1.2.x` 是安卓（android 分支）的独立版本线，两者功能对齐但版本号各自演进。
 > 安卓的详细更新记录同时维护在 `android/README.md`。
 
+## Android 1.3.1
+
+A1：VPN 从「代码在包里但没跑过」推进到可验证的全局接管。
+
+- **DNS 改为 fake-ip（VPN 能通的前提）**：原来 `enhanced-mode: redir-host`。VPN 下内核收到的是「目的 IP」而不是域名，`redir-host` 会先本地解析并把真 IP 交给应用——而实测这台机器上 `www.google.com` 被解析成 `104.244.42.197`（Twitter 段），`www.youtube.com` 被解析成 `174.132.167.252`，于是应用拿着假 IP 连接时内核已经还原不出域名，节点只能去连那个假 IP，必然失败。改用 `fake-ip` 后内核自己记账（域名 ↔ 198.18.x.x），连接时反查回域名交给节点解析，绕开污染。代理模式本来就是 HTTP CONNECT 带域名，不受影响。
+- **实测记录**：mihomo v1.19.34 + 真实机场节点，`/dns/query` 返回污染 IP；改用 `fake-ip` 并走 DNS 服务端口查询，`www.google.com → 198.18.0.4`、`github.com → 198.18.0.6`；同一配置经代理访问 `https://www.google.com/` 返回 `302`，出口 `154.12.252.136`。
+- **分应用代理**：新增 `VpnApps.kt` 与应用列表桥 `vpn.apps`，原生按 include / exclude 双模式装 `addAllowedApplication` / `addDisallowedApplication`。系统层这两个方法互斥，同时调用会在 `establish()` 抛 `UnsupportedOperationException`，代码里已按二选一处理；include 模式下勾选的应用全失效时退回全量，避免得到一个「谁都走不了」的 TUN。
+- **VPN 参数**：MTU 可调（1280–9000，默认 1500）、IPv6 开关（关闭时不分配 v6 地址，避免「拿得到 v6 却不通」的半通状态）。
+- **局域网直连**：VPN 全量接管时，`192.168/16`、`10/8`、`172.16/12`、`169.254/16`、`100.64/10` 及 `fc00::/7`、`fe80::/10` 走 DIRECT 规则，打印机、NAS、路由器管理页不被塞进节点。用规则而不是拆 TUN 路由，因为 `VpnService` 只能加路由不能减。
+- **两个按钮合并成一个开关**：原来「开启代理」和「开启 VPN」并列，容易点错（本轮排障的起因）。现在先选「接管方式（VPN 全局 / 本地代理）」，再用一个开关启停。
+- **VPN 设置页**：分应用多选（可搜索、可显示系统应用）、MTU、IPv6、局域网直连，全部随 settings 持久化。
+- **测试**：`test-configgen` 23 项、`test-web-bundle` 29 项、`test-web-boot` 41 项全绿；新增断言锁住 fake-ip 与私网直连顺序。
+- 仍未验证：真机上 TUN 授权、接管、与手动 Wi-Fi 代理共存。需要装机点一次「开启」看日志。
+
 ## Android 1.3.0
 
 把同类客户端里验证过的「看得见」能力搬进来，全部只读，不动分流逻辑。

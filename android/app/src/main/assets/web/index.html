@@ -151,13 +151,22 @@
     </div>
 
     <div class="group">
-      <div class="group-title">代理开关</div>
-      <div class="row2">
-        <button class="btn" id="btnStartProxy">开启代理</button>
-        <button class="btn" id="btnStartVpn">开启 VPN</button>
+      <div class="group-title">接管方式</div>
+      <div class="seg" id="vpnModeSeg">
+        <button data-vmode="vpn">VPN 全局</button>
+        <button data-vmode="local">本地代理</button>
       </div>
+      <div class="hint" id="vpnModeHint">VPN 接管所有 App，不用去 Wi-Fi 填任何东西。</div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">代理开关</div>
+      <button class="btn full" id="btnToggleProxy">开启</button>
       <div class="hint" id="vpnHint"></div>
-      <button class="btn full" id="btnProxyCheck">代理自检（本机端口 / 出口 IP）</button>
+      <div class="row2">
+        <button class="btn" id="btnVpnSettings">VPN 设置</button>
+        <button class="btn" id="btnProxyCheck">代理自检</button>
+      </div>
     </div>
 
     <div class="group">
@@ -234,6 +243,39 @@
     <div class="row2" style="margin-top:12px">
       <button class="btn" id="btnNodeTest">单测</button>
       <button class="btn primary" id="btnNodeUse">设为出口</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 弹层：VPN 设置 ============ -->
+<div class="sheet" id="sheetVpn" hidden>
+  <div class="sheet-mask" data-close></div>
+  <div class="sheet-body">
+    <div class="sheet-head"><b>VPN 设置</b><button class="x" data-close>×</button></div>
+
+    <div class="group">
+      <div class="group-title">分应用</div>
+      <div class="seg" id="pkgModeSeg">
+        <button data-pmode="all">全部应用</button>
+        <button data-pmode="exclude">排除选中</button>
+        <button data-pmode="include">仅选中</button>
+      </div>
+      <div class="hint" id="pkgHint">所有应用都走 VPN。</div>
+      <div class="row2" style="margin-top:8px">
+        <input class="ipt" id="appSearch" type="search" placeholder="搜索名称或包名" autocomplete="off" />
+        <button class="mini" id="btnSysApps">显示系统应用</button>
+      </div>
+      <div class="applist" id="appList"></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">连接参数</div>
+      <div class="row2">
+        <label class="field"><span>MTU</span><input class="ipt" id="inpMtu" type="number" min="1280" max="9000" step="1" /></label>
+        <label class="checkline"><input type="checkbox" id="chkIpv6" /> 启用 IPv6</label>
+      </div>
+      <label class="checkline"><input type="checkbox" id="chkLanBypass" /> 局域网/私有地址直连</label>
+      <div class="hint">MTU 默认 1500，某些网络下 1400 更稳。IPv6 关闭可避免「v6 地址拿得到、流量却不通」的半通状态。局域网直连让打印机、NAS 这类设备不受 VPN 影响。</div>
     </div>
   </div>
 </div>

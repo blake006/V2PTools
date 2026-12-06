@@ -117,6 +117,11 @@ class ProxyService : VpnService() {
         val ctl = intent?.getIntExtra(EXTRA_CTL_PORT, 9090) ?: 9090
         val mode = intent?.getStringExtra(EXTRA_ROUTE_MODE) ?: "global"
         val count = intent?.getIntExtra(EXTRA_NODE_COUNT, 0) ?: 0
+        // A1：VPN 参数与分应用策略由前端下发；没传时保持旧行为（全量接管、1500 MTU、无 IPv6）
+        val mtu = intent?.getIntExtra(EXTRA_MTU, 1500) ?: 1500
+        val ipv6 = intent?.getBooleanExtra(EXTRA_IPV6, false) ?: false
+        val pkgMode = intent?.getStringExtra(EXTRA_PKG_MODE) ?: "all"
+        val pkgs = intent?.getStringArrayListExtra(EXTRA_PKGS) ?: arrayListOf<String>()
 
         if (!(MihomoAar.available() || LibcoreBridge.available())) {
             lastVpnError = "未集成 mihomo.aar，无法启用 VPN。请改用 Wi-Fi 代理模式，或按 README 编译 AAR。"
@@ -128,10 +133,17 @@ class ProxyService : VpnService() {
         startForegroundCompat(getString(R.string.notif_vpn_running), "VPN 模式")
 
         // 建立 TUN / 启动 libcore 都可能阻塞，同样放到 worker
-        worker.execute { doStartVpn(cfg, ctl) }
+        worker.execute { doStartVpn(cfg, ctl, mtu, ipv6, pkgMode, pkgs) }
     }
 
-    private fun doStartVpn(cfg: String, ctl: Int) {
+    private fun doStartVpn(
+        cfg: String,
+        ctl: Int,
+        mtu: Int = 1500,
+        ipv6: Boolean = false,
+        pkgMode: String = "all",
+        pkgs: List<String> = emptyList()
+    ) {
         // 1) 先停掉独立进程内核：VPN 模式内核跑在应用进程内，占用同样的
         //    mixed-port / external-controller，不先停会因端口被占而启动失败。
         MihomoCore.stop()
@@ -140,19 +152,64 @@ class ProxyService : VpnService() {
         //    内核会报 initial rule provider error，默认 bypass-cn 直接失效（全量走代理）。
         MihomoCore.ensureRules(this)
 
+        // A1：MTU 可调；IPv6 默认关，避免半通状态
+        val safeMtu = mtu.coerceIn(1280, 9000)
         val builder = Builder()
             .setSession("V2PTools")
-            .setMtu(1500)
+            .setMtu(safeMtu)
             .addAddress("172.19.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("172.19.0.2")
             .setBlocking(true)
 
-        // 把自己排除掉，否则内核自己的出站流量会被绕回 TUN
-        try {
-            builder.addDisallowedApplication(packageName)
-        } catch (e: Exception) {
+        // 不分配 v6 地址，系统就不会把 IPv6 流量送进 TUN（宁可不通，也不要绕过代理直连）
+        if (ipv6) {
+            try {
+                builder.addAddress("fd00::1", 64)
+                builder.addRoute("::", 0)
+                builder.addDnsServer("fd00::2")
+            } catch (e: Exception) {
+            }
         }
+
+        // 分应用：addAllowedApplication 与 addDisallowedApplication 在系统层互斥，
+        // 同时调用会在 establish() 抛 UnsupportedOperationException，必须二选一。
+        // include 模式下内核自己靠 protect(fd) 绕开 TUN，不需要再排除包名。
+        var appliedPkgs = 0
+        var pkgModeV = pkgMode
+        if (pkgModeV == "include" && pkgs.isNotEmpty()) {
+            for (p in pkgs) {
+                if (p == packageName) continue
+                try {
+                    builder.addAllowedApplication(p)
+                    appliedPkgs++
+                } catch (e: Exception) {
+                }
+            }
+            if (appliedPkgs == 0) {
+                // 勾选的应用全被卸载/包名失效时退回全量，否则会得到一个「谁都走不了」的 TUN
+                try { builder.addDisallowedApplication(packageName) } catch (e: Exception) {}
+                pkgModeV = "all"
+            }
+        } else {
+            // 把自己排除掉，否则内核自己的出站流量会被绕回 TUN
+            try {
+                builder.addDisallowedApplication(packageName)
+            } catch (e: Exception) {
+            }
+            if (pkgModeV == "exclude") {
+                for (p in pkgs) {
+                    if (p == packageName) continue
+                    try {
+                        builder.addDisallowedApplication(p)
+                        appliedPkgs++
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+        }
+        vpnPkgMode = pkgModeV
+        vpnPkgCount = appliedPkgs
 
         val pfd = try {
             builder.establish()
@@ -331,6 +388,8 @@ class ProxyService : VpnService() {
         o.put("vpnRunning", vpnRunning)
         o.put("vpnAvailable", (MihomoAar.available() || LibcoreBridge.available()))
         o.put("vpnError", lastVpnError)
+        o.put("vpnPkgMode", vpnPkgMode)
+        o.put("vpnPkgCount", vpnPkgCount)
         return o
     }
 
@@ -345,6 +404,10 @@ class ProxyService : VpnService() {
         const val EXTRA_CTL_PORT = "ctlPort"
         const val EXTRA_ROUTE_MODE = "routeMode"
         const val EXTRA_NODE_COUNT = "nodeCount"
+        const val EXTRA_MTU = "mtu"
+        const val EXTRA_IPV6 = "ipv6"
+        const val EXTRA_PKG_MODE = "pkgMode"
+        const val EXTRA_PKGS = "pkgs"
 
         const val KEY_PENDING_CONFIG = "pendingConfig"
         const val KEY_PENDING_CONFIG_PATH = "pendingConfigPath"
@@ -364,5 +427,8 @@ class ProxyService : VpnService() {
 
         @Volatile
         var lastVpnError: String = ""
+        // A1：本次 VPN 实际生效的分应用策略，供界面回显
+        var vpnPkgMode: String = "all"
+        var vpnPkgCount: Int = 0
     }
 }

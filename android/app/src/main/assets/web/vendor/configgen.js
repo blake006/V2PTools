@@ -99,7 +99,20 @@
     return out;
   }
 
-  function buildRouting(routeMode, forceProxyDomains) {
+  // VPN 全量接管时，打印机 / NAS / 路由器管理页这些私网地址不该被塞进节点。
+  // 用规则拦截而不是拆 TUN 路由：VpnService 只能加路由不能减，拆路由会把配置搞得很脆。
+  var LAN_RULES = [
+    'IP-CIDR,127.0.0.0/8,DIRECT,no-resolve',
+    'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
+    'IP-CIDR,172.16.0.0/12,DIRECT,no-resolve',
+    'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve',
+    'IP-CIDR,169.254.0.0/16,DIRECT,no-resolve',
+    'IP-CIDR,100.64.0.0/10,DIRECT,no-resolve',
+    'IP-CIDR6,fc00::/7,DIRECT,no-resolve',
+    'IP-CIDR6,fe80::/10,DIRECT,no-resolve'
+  ];
+
+  function buildRouting(routeMode, forceProxyDomains, lanBypass) {
     var mode = ROUTE_MODES[routeMode] ? routeMode : 'global';
     // 自定义站点的 DNS 策略与分流方式无关：全局模式虽然全量走节点，
     // redir-host 下域名仍是本地解析，被污染的地址会让「已连上但不通」
@@ -111,7 +124,8 @@
         nameserverPolicy['+.' + d] = ['https://dns.google/dns-query', 'https://cloudflare-dns.com/dns-query'];
       });
     }
-    if (mode === 'global') return { providers: null, rules: ['MATCH,PROXY'], nameserverPolicy: nameserverPolicy, forceDomains: force };
+    var lan = lanBypass ? LAN_RULES.slice() : [];
+    if (mode === 'global') return { providers: null, rules: lan.concat(['MATCH,PROXY']), nameserverPolicy: nameserverPolicy, forceDomains: force };
 
     var need = mode === 'bypass-cn' ? ['cn-domain', 'cn-cidr'] : ['gfw-domain'];
     var providers = {};
@@ -128,10 +142,11 @@
     // 顺序反了就会出现「界面上加了站点、实际仍然直连」—— 桌面端踩过这个坑（1.0.6）
     var forceRules = force.map(function (d) { return 'DOMAIN-SUFFIX,' + d + ',PROXY'; });
 
-    var rules =
+    var rules = lan.concat(
       mode === 'bypass-cn'
         ? forceRules.concat(['RULE-SET,cn-domain,DIRECT', 'RULE-SET,cn-cidr,DIRECT', 'MATCH,PROXY'])
-        : forceRules.concat(['RULE-SET,gfw-domain,PROXY', 'MATCH,DIRECT']);
+        : forceRules.concat(['RULE-SET,gfw-domain,PROXY', 'MATCH,DIRECT'])
+    );
 
     return { providers: providers, rules: rules, nameserverPolicy: nameserverPolicy, forceDomains: force };
   }
@@ -182,7 +197,7 @@
       });
     });
 
-    var routing = buildRouting(routeMode, opts.forceProxyDomains);
+    var routing = buildRouting(routeMode, opts.forceProxyDomains, opts.lanBypass === true);
 
     var config = {
       'mixed-port': mixedPort,
@@ -197,12 +212,30 @@
       'geodata-mode': false,
       'geo-auto-update': false,
       profile: { 'store-selected': false, 'store-fake-ip': false },
+      // fake-ip 而不是 redir-host：VPN(TUN) 下内核收到的是「目的 IP」，没有域名。
+      // redir-host 会先本地解析并把真 IP 交给应用，一旦这个 IP 被投毒（实测 google
+      // 被解析到 104.244.42.197），连接时就只剩假 IP、无法还原域名，必然连不上。
+      // fake-ip 让内核自己记账：域名 -> 198.18.x.x，连接时反查回域名交给节点解析。
+      // 代理(7890)模式本来就是 HTTP CONNECT 带域名，不受影响。
       dns: {
         enable: true,
         ipv6: false,
-        'enhanced-mode': 'redir-host',
+        'enhanced-mode': 'fake-ip',
+        'fake-ip-range': '198.18.0.1/16',
+        'fake-ip-filter': [
+          '*.lan',
+          '*.local',
+          '+.msftconnecttest.com',
+          '+.msftncsi.com',
+          '+.srv.nintendo.net',
+          '+.stun.playstation.net',
+          'xbox.*.microsoft.com',
+          '+.xboxlive.com',
+          'localhost.ptlogin2.qq.com'
+        ],
+        // 8.8.8.8 是明文境外 DNS，国内几乎无响应，只拖慢解析，去掉
         'default-nameserver': ['223.5.5.5', '119.29.29.29'],
-        nameserver: ['223.5.5.5', '119.29.29.29', '8.8.8.8']
+        nameserver: ['223.5.5.5', '119.29.29.29']
       },
       proxies: proxies,
       'proxy-groups': [

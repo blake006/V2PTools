@@ -248,6 +248,19 @@ class MainActivity : AppCompatActivity() {
             putExtra(ProxyService.EXTRA_CTL_PORT, cfg.optInt("ctlPort", 9090))
             putExtra(ProxyService.EXTRA_ROUTE_MODE, cfg.optString("routeMode", "global"))
             putExtra(ProxyService.EXTRA_NODE_COUNT, cfg.optInt("nodeCount", 0))
+            // A1：VPN 参数与分应用策略
+            putExtra(ProxyService.EXTRA_MTU, cfg.optInt("mtu", 1500))
+            putExtra(ProxyService.EXTRA_IPV6, cfg.optBoolean("ipv6", false))
+            putExtra(ProxyService.EXTRA_PKG_MODE, cfg.optString("pkgMode", "all"))
+            val pkgArr = cfg.optJSONArray("pkgs")
+            val pkgList = ArrayList<String>()
+            if (pkgArr != null) {
+                for (i in 0 until pkgArr.length()) {
+                    val s = pkgArr.optString(i, "")
+                    if (s.isNotEmpty()) pkgList.add(s)
+                }
+            }
+            putStringArrayListExtra(ProxyService.EXTRA_PKGS, pkgList)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
         replyToLastVpn(JSONObject().put("ok", true).put("started", true))
@@ -381,6 +394,8 @@ class MainActivity : AppCompatActivity() {
                     startService(i)
                     return JSONObject().put("ok", true)
                 }
+                // A1：分应用代理的候选列表（系统应用默认一并返回，由前端决定是否显示）
+                "vpn.apps" -> return VpnApps.list(this@MainActivity, a.optBoolean("system", true))
                 "scan.qr" -> {
                     if (pendingScanCb != null) {
                         return JSONObject().put("ok", false).put("error", "上次扫码还没结束")

@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 扫码导入：相机由 zxing CaptureActivity 自己申请，这里只做声明 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- A1 分应用代理：Android 11+ 不声明这条只能枚举到一部分应用 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application

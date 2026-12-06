@@ -97,6 +97,13 @@
     ctlPort: 9090,
     listenerBase: 20000,
     theme: 'dark',
+    // A1：接管方式与 VPN 参数。vpn = TUN 全量接管；local = 127.0.0.1 本地代理
+    vpnMode: 'vpn',
+    vpnMtu: 1500,
+    vpnIpv6: false,
+    vpnLanBypass: true,
+    vpnPkgMode: 'all',   // all | include | exclude
+    vpnPkgs: [],
     latencyUrls: [
       'http://cp.cloudflare.com/generate_204',
       'http://www.gstatic.com/generate_204',
@@ -119,6 +126,10 @@
     selected: {},
     coreSig: '',
     activeNodeId: '',
+    // A1：分应用列表缓存（原生只取一次，之后本地过滤）
+    vpnApps: [],
+    vpnAppsLoaded: false,
+    vpnSystem: false,
     // 列表分页：节点上千时一次性插几千个 DOM 会直接卡死/闪退
     renderLimit: 120
   };
@@ -387,20 +398,47 @@
     }
 
     state.running = running;
-    $('#btnStartProxy').textContent = running ? '关闭代理' : '开启代理';
 
-    // 未确认可用时先禁用，避免用户点了才报错
+    var mode = state.settings.vpnMode || 'vpn';
     var vpnOk = p.vpnAvailable === true;
-    $('#btnStartVpn').disabled = !vpnOk;
     var port = p.mixedPort || state.settings.mixedPort;
-    if (vpnOk) {
-      $('#vpnHint').textContent = 'VPN 会接管全机流量（需要系统授权）。';
-    } else if (running) {
-      // 已经开着代理就别再说「请先开启代理」，直接告诉下一步怎么做
-      $('#vpnHint').textContent =
-        '代理已开启（127.0.0.1:' + port + '）。未集成 mihomo.aar，无法用 VPN 接管全机；要让所有 App 生效，到 Wi-Fi 设置里填这个代理。';
-    } else {
-      $('#vpnHint').textContent = '未集成 mihomo.aar：先「开启代理」，再到 Wi-Fi 设置里填 HTTP 代理。';
+
+    // 一个开关，走哪条路由「接管方式」决定
+    var toggle = $('#btnToggleProxy');
+    if (toggle) {
+      toggle.textContent = running ? '关闭' : '开启';
+      toggle.disabled = !running && mode === 'vpn' && !vpnOk;
+    }
+
+    $$('#vpnModeSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.vmode === mode);
+    });
+    var modeHint = $('#vpnModeHint');
+    if (modeHint) {
+      modeHint.textContent = mode === 'vpn'
+        ? 'VPN 接管所有 App，不用去 Wi-Fi 填任何东西。'
+        : '本地代理只监听 127.0.0.1，只有主动读系统代理的 App 才会走。';
+    }
+
+    var hint = $('#vpnHint');
+    if (hint) {
+      if (p.vpnRunning) {
+        var pk = p.vpnPkgCount || 0;
+        var pm = p.vpnPkgMode || 'all';
+        hint.textContent = 'VPN 运行中' + (
+          pm === 'include' ? ' · 仅 ' + pk + ' 个应用走 VPN'
+            : pm === 'exclude' ? ' · 排除 ' + pk + ' 个应用'
+              : ' · 全部应用'
+        );
+      } else if (running) {
+        hint.textContent = '本地代理运行中 127.0.0.1:' + port + '——只有主动读系统代理的 App 会走它，浏览器通常不走。';
+      } else if (mode === 'vpn' && !vpnOk) {
+        hint.textContent = '当前包未集成 mihomo.aar，只能先用本地代理。';
+      } else {
+        hint.textContent = mode === 'vpn'
+          ? 'VPN 会接管全机流量（首次需要系统授权）。'
+          : '开启后到 App 或 Wi-Fi 设置里指向 127.0.0.1:' + port + '。';
+      }
     }
   }
 
@@ -1327,7 +1365,9 @@
         listenerBase: state.settings.listenerBase,
         forceProxyDomains: state.settings.forceProxyDomains || [],
         // VPN 模式要生成 tun 段（含 dns-hijack），fd 由原生侧运行时注入
-        enableTun: !!useVpn
+        enableTun: !!useVpn,
+        // 私网/局域网地址直连，避免打印机、NAS、路由器管理页被塞进节点
+        lanBypass: state.settings.vpnLanBypass !== false
       });
     } catch (e) {
       return toast('配置生成失败：' + e.message, 'err');
@@ -1338,7 +1378,12 @@
       mixedPort: state.settings.mixedPort,
       ctlPort: state.settings.ctlPort,
       routeMode: state.settings.routeMode,
-      nodeCount: state.nodes.length
+      nodeCount: state.nodes.length,
+      // A1：VPN 参数与分应用策略（本地代理模式会忽略这些字段）
+      mtu: state.settings.vpnMtu || 1500,
+      ipv6: !!state.settings.vpnIpv6,
+      pkgMode: state.settings.vpnPkgMode || 'all',
+      pkgs: (state.settings.vpnPkgs || []).slice()
     };
 
     var r = await call(useVpn ? 'vpn.start' : 'core.start', payload);
@@ -1531,11 +1576,169 @@
     else if (r && !r.canceled) toast('导出失败：' + ((r && r.error) || ''), 'err');
   }
 
+  /* ================= A1：VPN 设置 ================= */
+
+  var APP_RENDER_LIMIT = 80;
+
+  function vpnCfg() {
+    return {
+      mode: state.settings.vpnMode || 'vpn',
+      mtu: state.settings.vpnMtu || 1500,
+      ipv6: !!state.settings.vpnIpv6,
+      lan: state.settings.vpnLanBypass !== false,
+      pkgMode: state.settings.vpnPkgMode || 'all',
+      pkgs: state.settings.vpnPkgs || []
+    };
+  }
+
+  function renderVpnPanel() {
+    var c = vpnCfg();
+
+    $$('#pkgModeSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.pmode === c.pkgMode);
+    });
+
+    var mtu = $('#inpMtu');
+    if (mtu) mtu.value = c.mtu;
+    var v6 = $('#chkIpv6');
+    if (v6) v6.checked = c.ipv6;
+    var lan = $('#chkLanBypass');
+    if (lan) lan.checked = c.lan;
+
+    var hint = $('#pkgHint');
+    if (hint) {
+      hint.textContent = c.pkgMode === 'all'
+        ? '所有应用都走 VPN。'
+        : c.pkgMode === 'include'
+          ? '只有勾选的应用走 VPN，其余直连。已选 ' + c.pkgs.length + ' 个。'
+          : '勾选的应用不走 VPN，其余全部走。已排除 ' + c.pkgs.length + ' 个。';
+    }
+
+    var list = $('#appList');
+    if (list && !state.vpnAppsLoaded) {
+      list.innerHTML = '<div class="hint">正在读取应用列表…</div>';
+      loadVpnApps();
+      return;
+    }
+    renderAppList();
+  }
+
+  async function loadVpnApps() {
+    var r = await call('vpn.apps', { system: true }, 15000);
+    var list = $('#appList');
+    if (r && r.ok && r.apps) {
+      state.vpnApps = r.apps;
+      state.vpnAppsLoaded = true;
+      renderAppList();
+    } else if (list) {
+      list.innerHTML = '<div class="hint">读取失败：' + esc((r && r.error) || '未知') + '</div>';
+    }
+  }
+
+  function renderAppList() {
+    var list = $('#appList');
+    if (!list) return;
+    var input = $('#appSearch');
+    var q = (input && input.value || '').trim().toLowerCase();
+    var sys = !!state.vpnSystem;
+    var picked = {};
+    (state.settings.vpnPkgs || []).forEach(function (p) { picked[p] = true; });
+
+    var rows = state.vpnApps.filter(function (a) {
+      if (a.s === 1 && !sys) return false;
+      if (!q) return true;
+      return (a.n || '').toLowerCase().indexOf(q) >= 0 || (a.p || '').toLowerCase().indexOf(q) >= 0;
+    });
+
+    var shown = rows.slice(0, APP_RENDER_LIMIT);
+    var html = shown.map(function (a) {
+      return '<label class="approw"><input type="checkbox" data-pkg="' + esc(a.p) + '"' +
+        (picked[a.p] ? ' checked' : '') + '>' +
+        '<span class="appname">' + esc(a.n) + '</span>' +
+        (a.s === 1 ? '<span class="apptag">系统</span>' : '') +
+        '<span class="apppkg">' + esc(a.p) + '</span></label>';
+    }).join('');
+
+    if (!rows.length) html = '<div class="hint">没有匹配的应用</div>';
+    else if (rows.length > APP_RENDER_LIMIT) {
+      html += '<div class="hint">只显示前 ' + APP_RENDER_LIMIT + ' 个，输入关键字继续找</div>';
+    }
+    list.innerHTML = html;
+
+    $$('#appList input[data-pkg]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        togglePkg(cb.dataset.pkg, cb.checked);
+      });
+    });
+  }
+
+  function togglePkg(pkg, on) {
+    var arr = (state.settings.vpnPkgs || []).slice();
+    var i = arr.indexOf(pkg);
+    if (on && i < 0) arr.push(pkg);
+    if (!on && i >= 0) arr.splice(i, 1);
+    state.settings.vpnPkgs = arr;
+    save();
+    var c = vpnCfg();
+    var hint = $('#pkgHint');
+    if (hint) {
+      hint.textContent = c.pkgMode === 'include'
+        ? '只有勾选的应用走 VPN，其余直连。已选 ' + arr.length + ' 个。'
+        : c.pkgMode === 'exclude'
+          ? '勾选的应用不走 VPN，其余全部走。已排除 ' + arr.length + ' 个。'
+          : '所有应用都走 VPN。';
+    }
+  }
+
+  $$('#pkgModeSeg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.settings.vpnPkgMode = b.dataset.pmode;
+      save();
+      renderVpnPanel();
+    });
+  });
+
+  if ($('#appSearch')) $('#appSearch').addEventListener('input', renderAppList);
+
+  if ($('#btnSysApps')) {
+    $('#btnSysApps').addEventListener('click', function () {
+      state.vpnSystem = !state.vpnSystem;
+      this.textContent = state.vpnSystem ? '隐藏系统应用' : '显示系统应用';
+      renderAppList();
+    });
+  }
+
+  if ($('#inpMtu')) {
+    $('#inpMtu').addEventListener('change', function () {
+      var v = parseInt(this.value, 10);
+      if (!v || v < 1280) v = 1280;
+      if (v > 9000) v = 9000;
+      this.value = v;
+      state.settings.vpnMtu = v;
+      save();
+    });
+  }
+
+  if ($('#chkIpv6')) {
+    $('#chkIpv6').addEventListener('change', function () {
+      state.settings.vpnIpv6 = this.checked;
+      save();
+    });
+  }
+
+  if ($('#chkLanBypass')) {
+    $('#chkLanBypass').addEventListener('change', function () {
+      state.settings.vpnLanBypass = this.checked;
+      save();
+    });
+  }
+
   /* ================= 交互 ================= */
 
   function openSheet(id) {
     $('#' + id).hidden = false;
     syncMon();
+    if (id === 'sheetVpn' && typeof renderVpnPanel === 'function') renderVpnPanel();
   }
   function closeSheets() {
     $$('.sheet').forEach(function (s) { s.hidden = true; });
@@ -1809,11 +2012,23 @@
     });
   });
 
-  $('#btnStartProxy').addEventListener('click', function () {
-    if (state.running) stopProxy(); else startProxy(false);
+  // 一个开关：由「接管方式」决定走 VPN 还是本地代理，避免两个按钮并列导致点错
+  $('#btnToggleProxy').addEventListener('click', function () {
+    if (state.running) { stopProxy(); return; }
+    startProxy((state.settings.vpnMode || 'vpn') === 'vpn');
   });
-  $('#btnStartVpn').addEventListener('click', function () {
-    if (state.running) stopProxy(); else startProxy(true);
+
+  $$('#vpnModeSeg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.settings.vpnMode = b.dataset.vmode;
+      save();
+      renderProxyPill();
+      if (state.running) toast('接管方式已切换，重启后生效');
+    });
+  });
+
+  $('#btnVpnSettings').addEventListener('click', function () {
+    openSheet('sheetVpn');
   });
 
   /**

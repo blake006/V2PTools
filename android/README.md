@@ -20,7 +20,9 @@
 | 分组 / 筛选 / 搜索 | ✅ | 复用 `filter.js` |
 | 全局 / 绕过大陆 / 仅名单 | ✅ | 同一套规则文件（11 万条 CN 域名） |
 | 导出 CSV / JSON / TXT / Clash | ✅ | Clash 配置可直接给内核用 |
-| 系统代理 | ✅ 两种方式 | 见下方「代理的两种模式」 |
+| 接管方式 | ✅ VPN / 本地代理 | 一个开关，先选方式，见下方「两种接管方式」 |
+| VPN 分应用 | ✅ 代码就绪，待真机确认 | include / exclude 双模式，可搜索、可按系统应用过滤 |
+| VPN 参数 | ✅ 代码就绪 | MTU 1280–9000、IPv6 开关、局域网直连 |
 | 6 态代理状态显示 | ✅ 简化版 | 顶部状态徽标 |
 | 自定义站点（强制走节点） | ✅ | 设置页填写域名，规则排在 CN 直连之前 |
 | 内核日志 / 实时连接 | ✅ | 读内核控制口，看每条流量命中哪条规则、走了哪条链 |
@@ -42,47 +44,46 @@
 改完会自动重建内核配置（关掉再开一次代理），不用手动重启 App。
 
 ---
-## 代理的两种模式
+## 两种接管方式
 
-### 1. 代理模式（始终可用）
+App 里先选「接管方式」，再用同一个开关启停。两种方式跑的是同一个内核、同一份配置、同一条节点，区别只在「流量怎么送进内核」。
 
-mihomo 起一个 mixed 端口（默认 7890），你在 **设置 → WLAN → 当前网络 → 代理 → 手动**
-里填 `127.0.0.1` + `7890`。这是 Android 上最接近桌面「系统代理」的做法，
-浏览器和遵循系统代理的应用都会走。
+### 1. VPN 全局（推荐，默认）
 
-App 里点「开启代理」后会提示端口号，也可一键跳到 Wi-Fi 设置。
+`VpnService` 建 TUN，fd 交给**进程内**的 mihomo（`mihomo.aar`，CI 里用 `gomobile bind` 编译），
+系统把**所有 App** 的流量整体送进来，不需要任何额外设置。
 
-### 2. VPN 模式（需要额外集成 libcore）
+- 首次开启会弹系统授权，同一时间只能有一个 VPN。
+- 内核自己的出站 socket 逐个 `VpnService.protect(fd)`，不会回环进 TUN。
+- 分应用：`addAllowedApplication`（仅选中）与 `addDisallowedApplication`（排除选中）二选一——
+  系统层这两个方法**互斥**，同时调用会在 `establish()` 抛 `UnsupportedOperationException`。
+- 局域网：`192.168/16`、`10/8`、`172.16/12` 等私网段在内核规则里走 DIRECT，
+  打印机 / NAS / 路由器管理页不会被送进节点。
 
-Android 的全局代理只能通过 `VpnService` 建 TUN，再把 TUN 的 fd 交给用户态网络栈。
-**mihomo 作为独立进程无法接收外部 fd**（配置里没有 fd 字段），所以必须用
-gomobile 编出来的 `libcore`。
+### 2. 本地代理（兼容模式）
 
-集成方法：
+mihomo 起一个 mixed 端口（默认 7890），只有**主动读系统代理**的 App 才会走。
+微信、银行类 App 和多数自带网络栈的浏览器都不读，所以它覆盖不到全机——
+用它的场景是：已经挂着别的 VPN、或只想让个别 App 走。
+
+---
+
+## VPN 依赖是怎么进包的
+
+CI 在 `android/native/` 里用 gomobile 编译 AAR：
 
 ```bash
-# 1. 准备 gomobile
+cd android/native
 go install golang.org/x/mobile/cmd/gomobile@latest
-gomobile init
-
-# 2. 取 mihomo 的 android 库源码
-git clone https://github.com/MetaCubeX/mihomo
-cd mihomo && git checkout <你的版本>
-
-# 3. 编译（需要 Android NDK）
-gomobile bind -target=android/arm64 -androidapi 26 -o libcore.aar ./constant/... 
-# 具体包路径以 mihomo 仓库的 mobile 入口为准
-
-# 4. 放到项目里
-cp libcore.aar android/app/libs/
+go get -tool golang.org/x/mobile/cmd/gobind
+gomobile bind -target=android/arm64 -androidapi 26 -o ../app/libs/mihomo.aar .
 ```
 
-放进去后 Gradle 会自动引入（`app/build.gradle.kts` 里有条件判断），
-`LibcoreBridge` 通过反射调用 `startTUN(fd, home, config)`。若签名不匹配，
-`vpnHint` 会显示具体原因，按提示调整 `LibcoreBridge.kt` 里的候选签名即可。
+`native/mihomo.go` 是 `package mihomo`，导出 `SetHomeDir / SetProtector / Start(config, fd) / Stop`
+四个函数；gomobile 会生成 `mihomo.Mihomo` 静态类，`MihomoAar.kt` 用反射调用它。
+反射是为了让「本地没有 AAR」也能编译 APK——没有 AAR 时 VPN 按钮禁用，其余功能照常。
 
-> 没有 libcore 时 App **仍可正常编译运行**，只是 VPN 按钮置灰 —— 这是刻意设计，
-> 避免把可选的原生依赖变成编译门槛。
+> AAR 有 CI 缓存（key 里带 `go.mod` 的 hash），改 Go 侧代码才会重编。
 
 ---
 
@@ -217,8 +218,19 @@ node scripts/test-web-bundle.js
 
 **仍未验证**
 
-- VPN 模式：`vpnAvailable` 已为 true（`mihomo.Mihomo` 类在 APK dex 内），但**授权后能否真正接管全机流量没有实测**
+- VPN 模式：`vpnAvailable` 已为 true（`mihomo.Mihomo` 类在 APK dex 内），
+  Go 侧 `package mihomo` 的 `Start(config, fd)` 与 `MihomoAar` 的反射签名已逐项对齐，
+  DNS 也已改成 `fake-ip`——但**授权后 TUN 能否真正接管全机流量，仍需真机点一次确认**
+- 分应用策略在真机上的实际生效情况（`addAllowedApplication` 是否被厂商 ROM 额外拦截）
 - 94 节点订阅的真实可用率（受节点本身质量影响，非 App 侧结论）
+
+**1.3.1 已实测（云主机 + 真实节点）**
+
+- `redir-host` 下 `www.google.com → 104.244.42.197`（Twitter 段）、`www.youtube.com → 174.132.167.252`，均为污染地址
+- 换境内 DoH（腾讯 / 阿里）仍返回同一个假 IP；加境外 `fallback` 在无外网时直接返回空，会拖死解析
+- 改 `fake-ip` 后经 DNS 服务端口查询：`www.google.com → 198.18.0.4`、`youtube → 198.18.0.5`、`github → 198.18.0.6`
+- 同一份配置经代理访问 `https://www.google.com/` → `302`，耗时 1.3–1.9 秒，出口 `154.12.252.136`
+- 结论：节点、内核、端口都正常；之前浏览器报 `ERR_CONNECTION_RESET` 是因为流量没进代理（本地代理模式覆盖不到浏览器）
 
 ---
 

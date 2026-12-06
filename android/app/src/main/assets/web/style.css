@@ -470,3 +470,50 @@ body.light .sheet-mask { background: rgba(20, 30, 50, .38); }
 }
 .src-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .src-meta { font-size: 11px; color: var(--faint); margin-bottom: 2px; }
+
+/* ===== A1：VPN 设置 ===== */
+.applist {
+  height: 40vh;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-top: 8px;
+  padding: 4px;
+}
+.approw {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.approw:active { background: rgba(255, 255, 255, .05); }
+.approw input { flex: 0 0 auto; width: 16px; height: 16px; }
+.appname { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apppkg {
+  flex: 0 1 auto;
+  max-width: 42%;
+  font-size: 10.5px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apptag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--dim);
+}
+.checkline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.checkline input { width: 16px; height: 16px; }

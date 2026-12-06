@@ -124,10 +124,13 @@ if (parsed && parsed.nodes.length) {
       mixedPort: 7890,
       ctlPort: 9090,
       listenerBase: 20000,
+      lanBypass: true,
     });
     eq('生成 listeners', built.config.listeners.length, 3);
     eq('listener 绑定节点', built.config.listeners[0].proxy, 'HK-01');
-    eq('规则顺序', built.config.rules[0], 'RULE-SET,cn-domain,DIRECT');
+    // 私网直连规则固定在最前（VPN 全量接管时局域网不被代理），之后才是 CN 直连
+    eq('规则首位是私网直连', built.config.rules[0], 'IP-CIDR,127.0.0.0/8,DIRECT,no-resolve');
+    eq('规则顺序', built.config.rules[8], 'RULE-SET,cn-domain,DIRECT');
     if (built.yaml.includes('proxies:') && built.yaml.includes('listeners:')) ok('YAML 文本包含关键段');
     else bad('YAML 文本缺少关键段');
   } catch (e) {
