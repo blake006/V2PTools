@@ -204,7 +204,18 @@ try {
     ? (() => { const r = JSON.parse(fs.readFileSync(nodesFile, 'utf8')); return Array.isArray(r) ? r : (r.nodes || []); })()
     : [];
   if (all.length < 100) {
-    bad('缺少真实节点库，无法验证分享链接', nodesFile);
+    // CI 上没有任何本机节点库（仓库不存用户订阅），用构造样本覆盖同一个回归点：
+    // MiniBuffer 不支持 base64 编码 → vmess 会导出成 vmess://{JSON}、ss 会变成明文
+    all.push(
+      { name: 'syn-vmess', type: 'vmess', server: '1.1.1.1', port: 443, conf: { uuid: '11111111-2222-3333-4444-555555555555', alterId: 0, cipher: 'auto', tls: true, network: 'ws', wsPath: '/ws' } },
+      { name: 'syn-ss', type: 'ss', server: '1.1.1.2', port: 8388, conf: { cipher: 'aes-256-gcm', password: 'pass123' } },
+      { name: 'syn-vless', type: 'vless', server: '1.1.1.3', port: 443, conf: { uuid: '11111111-2222-3333-4444-555555555555', tls: true, network: 'ws' } },
+      { name: 'syn-trojan', type: 'trojan', server: '1.1.1.4', port: 443, conf: { password: 'p@ss', sni: 'a.example.com' } }
+    );
+    console.log('  ℹ 未找到本机节点库，改用构造样本验证分享链接格式（' + all.length + ' 个）');
+  }
+  if (all.length < 4) {
+    bad('样本不足，无法验证分享链接');
   } else {
     let exported = 0, badShape = 0, badUrl = 0;
     const samples = [];
