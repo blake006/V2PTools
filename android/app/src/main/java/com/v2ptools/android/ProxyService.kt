@@ -124,7 +124,7 @@ class ProxyService : VpnService() {
         val pkgs = intent?.getStringArrayListExtra(EXTRA_PKGS) ?: arrayListOf<String>()
 
         if (!(MihomoAar.available() || LibcoreBridge.available())) {
-            lastVpnError = "未集成 mihomo.aar，无法启用 VPN。请改用 Wi-Fi 代理模式，或按 README 编译 AAR。"
+            saveVpnError("未集成 mihomo.aar，无法启用 VPN。请改用 Wi-Fi 代理模式，或按 README 编译 AAR。")
             notifyState()
             stopSelf()
             return
@@ -147,6 +147,10 @@ class ProxyService : VpnService() {
         // 1) 先停掉独立进程内核：VPN 模式内核跑在应用进程内，占用同样的
         //    mixed-port / external-controller，不先停会因端口被占而启动失败。
         MihomoCore.stop()
+        // 独立进程退出后端口不会立刻释放（socket 可能还在 TIME_WAIT），
+        // 紧接着 ApplyConfig 会因 7890/9090 被占而部分失败，表现出来就是
+        // 「控制器起不来、VPN 几秒后自己弹回」。给内核 600ms 收尾。
+        try { Thread.sleep(600) } catch (e: InterruptedException) {}
         // 2) 规则文件必须先落到 dataDir：configgen 生成的 rule-providers 指向
         //    ./rules/*.yaml，只有走过「手动代理模式」才会复制。直接开 VPN 时缺文件，
         //    内核会报 initial rule provider error，默认 bypass-cn 直接失效（全量走代理）。
@@ -217,7 +221,7 @@ class ProxyService : VpnService() {
             null
         }
         if (pfd == null) {
-            lastVpnError = "建立 TUN 失败（可能被其它 VPN 占用）"
+            saveVpnError("建立 TUN 失败：可能被其它 VPN 占用，或系统拒绝了该参数组合")
             notifyState()
             stopSelf()
             return
@@ -248,13 +252,13 @@ class ProxyService : VpnService() {
         // 3) MihomoAar.start() 只在解析异常时返回错误；配置应用失败（规则文件缺失、
         //    tun 建不起来等）内核只打日志，界面会误报「VPN 已启动」。用 external-controller
         //    是否就绪来判定内核真的跑起来了，失败要说清楚而不是假装成功。
-        if (err == null && !waitCtlReady(ctl, 8000)) {
+        if (err == null && !waitCtlReady(ctl, 15000)) {
             if (MihomoAar.available()) MihomoAar.stop() else LibcoreBridge.stopTun()
             err = "内核未能就绪（配置应用失败），请查看日志或改用「手动代理」模式"
         }
 
         if (err != null) {
-            lastVpnError = err
+            saveVpnError(err ?: "未知错误")
             try { pfd.close() } catch (e: Exception) {}
             tunFd = -1
             notifyState()
@@ -263,6 +267,7 @@ class ProxyService : VpnService() {
         }
 
         // VPN 模式下内核托管在进程内，这里只记录状态
+        clearVpnError()
         vpnRunning = true
         acquireWake()
         notifyState()
@@ -387,7 +392,7 @@ class ProxyService : VpnService() {
         val o = MihomoCore.status(this)
         o.put("vpnRunning", vpnRunning)
         o.put("vpnAvailable", (MihomoAar.available() || LibcoreBridge.available()))
-        o.put("vpnError", lastVpnError)
+        o.put("vpnError", if (lastVpnError.isNotEmpty()) lastVpnError else persistedVpnError())
         o.put("vpnPkgMode", vpnPkgMode)
         o.put("vpnPkgCount", vpnPkgCount)
         return o
@@ -430,5 +435,41 @@ class ProxyService : VpnService() {
         // A1：本次 VPN 实际生效的分应用策略，供界面回显
         var vpnPkgMode: String = "all"
         var vpnPkgCount: Int = 0
+    }
+
+    /* ---------------- VPN 错误持久化 ---------------- */
+
+    // 服务 stopSelf 之后进程可能被回收，lastVpnError 会丢；写盘一份，
+    // 下次打开 App 仍能看到「上次为什么没起来」，而不是界面一片正常。
+    private fun saveVpnError(msg: String) {
+        lastVpnError = msg
+        try {
+            java.io.File(filesDir, "vpn-error.txt").writeText(
+                System.currentTimeMillis().toString() + "\n" + msg, Charsets.UTF_8
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun clearVpnError() {
+        lastVpnError = ""
+        try {
+            java.io.File(filesDir, "vpn-error.txt").delete()
+        } catch (e: Exception) {
+        }
+    }
+
+    /** 读上次的错误；超过一天的不再提示，避免旧故障一直挂着 */
+    private fun persistedVpnError(): String {
+        return try {
+            val f = java.io.File(filesDir, "vpn-error.txt")
+            if (!f.exists()) return ""
+            val parts = f.readText(Charsets.UTF_8).split("\n", limit = 2)
+            val ts = parts.getOrNull(0)?.trim()?.toLongOrNull() ?: 0L
+            val age = System.currentTimeMillis() - ts
+            if (age in 0..(24L * 3600 * 1000)) parts.getOrNull(1) ?: "" else ""
+        } catch (e: Exception) {
+            ""
+        }
     }
 }

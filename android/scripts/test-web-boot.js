@@ -326,6 +326,18 @@ w.setTimeout(async () => {
     var sAuto = saved['settings'] ? JSON.parse(saved['settings']) : {};
     ok('关闭自动排序写进设置', sAuto.autoSort === false, String(sAuto.autoSort));
 
+    /* ---------- VPN 失败原因必须可见 ---------- */
+    w.__onStatus(JSON.stringify({
+      vpnRunning: false, running: false, vpnAvailable: true,
+      vpnError: '建立 TUN 失败：可能被其它 VPN 占用'
+    }));
+    var vh = doc.querySelector('#vpnHint');
+    ok('VPN 失败原因显示在界面', (vh.textContent || '').indexOf('建立 TUN 失败') >= 0, vh.textContent);
+    ok('失败提示标红', vh.classList.contains('bad'));
+
+    w.__onStatus(JSON.stringify({ vpnRunning: false, running: false, vpnAvailable: true, vpnError: '' }));
+    ok('恢复后不再标红', !doc.querySelector('#vpnHint').classList.contains('bad'));
+
   } catch (e) {
     fail += 1;
     console.log('  ✗ 交互测试抛错 — ' + e.message);

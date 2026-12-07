@@ -92,6 +92,9 @@ ok('DNS 使用 fake-ip（VPN 下才能反查回域名）',
   withForce.config.dns['enhanced-mode'] === 'fake-ip' && !!withForce.config.dns['fake-ip-range'],
   withForce.config.dns['enhanced-mode']);
 ok('TUN/普通模式都带 tun 段', typeof withForce.config.tun === 'object');
+const tunCfg = cg.buildMihomoConfig({ nodes: nodes.slice(0, 2), routeMode: 'bypass-cn', mixedPort: 7890, ctlPort: 9090, enableTun: true });
+ok('TUN 使用 gvisor 栈（system 栈在非 root 设备上 UDP 常不通）',
+  tunCfg.config.tun.stack === 'gvisor', tunCfg.config.tun.stack);
 
 const globalForce = cg.buildMihomoConfig({ nodes: nodes.slice(0, 2), routeMode: 'global', mixedPort: 7890, ctlPort: 9090, forceProxyDomains: ['minimax.io'] });
 ok('全局模式规则不额外加 force（全量已走 PROXY）',

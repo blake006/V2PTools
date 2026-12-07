@@ -534,3 +534,6 @@ body.light .sheet-mask { background: rgba(20, 30, 50, .38); }
 .menu-item.danger { color: #ff6b6b; border-color: rgba(255, 107, 107, .35); }
 .rename-box { display: flex; gap: 8px; margin-top: 10px; }
 .rename-box .ipt { flex: 1 1 auto; }
+
+/* VPN 启动失败时把原因标红，避免「点了又弹回去」看不出所以然 */
+.hint.bad { color: #ff6b6b; }

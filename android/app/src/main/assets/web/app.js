@@ -449,23 +449,39 @@
 
     var hint = $('#vpnHint');
     if (hint) {
+      var bad = false;
+      var msg;
       if (p.vpnRunning) {
         var pk = p.vpnPkgCount || 0;
         var pm = p.vpnPkgMode || 'all';
-        hint.textContent = 'VPN 运行中' + (
+        msg = 'VPN 运行中' + (
           pm === 'include' ? ' · 仅 ' + pk + ' 个应用走 VPN'
             : pm === 'exclude' ? ' · 排除 ' + pk + ' 个应用'
               : ' · 全部应用'
         );
       } else if (running) {
-        hint.textContent = '本地代理运行中 127.0.0.1:' + port + '——只有主动读系统代理的 App 会走它，浏览器通常不走。';
+        msg = '本地代理运行中 127.0.0.1:' + port + '——只有主动读系统代理的 App 会走它，浏览器通常不走。';
+      } else if (p.vpnError) {
+        // 失败原因必须落在界面上：否则表现就是「点了开启又自己弹回去」，无从下手
+        msg = 'VPN 没起来：' + p.vpnError;
+        bad = true;
       } else if (mode === 'vpn' && !vpnOk) {
-        hint.textContent = '当前包未集成 mihomo.aar，只能先用本地代理。';
+        msg = '当前包未集成 mihomo.aar，只能先用本地代理。';
+        bad = true;
       } else {
-        hint.textContent = mode === 'vpn'
+        msg = mode === 'vpn'
           ? 'VPN 会接管全机流量（首次需要系统授权）。'
           : '开启后到 App 或 Wi-Fi 设置里指向 127.0.0.1:' + port + '。';
       }
+      hint.textContent = msg;
+      hint.classList.toggle('bad', bad);
+
+      // 同一错误只弹一次，避免每 5 秒的状态轮询把人刷屏
+      if (p.vpnError && p.vpnError !== state._lastVpnErr) {
+        state._lastVpnErr = p.vpnError;
+        toast('VPN 没起来：' + p.vpnError, 'err', 8000);
+      }
+      if (!p.vpnError) state._lastVpnErr = '';
     }
   }
 

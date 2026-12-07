@@ -256,7 +256,10 @@
     if (opts.enableTun) {
       config.tun = {
         enable: true,
-        stack: 'system',
+        // AAR 是按 with_gvisor 编的。Android 上 system 栈走的是原始 socket，
+        // 非 root 设备对 UDP 的处理常常不工作；而 external-controller 是独立监听，
+        // 照样会「就绪」——表现就是 VPN 看着起来了、一点流量都不通。
+        stack: 'gvisor',
         'auto-route': true,
         'auto-detect-interface': true,
         'dns-hijack': ['any:53'],

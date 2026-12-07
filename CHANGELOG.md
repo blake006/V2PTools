@@ -5,6 +5,16 @@
 > `1.7.x` 是桌面（main 分支）；`1.2.x` 是安卓（android 分支）的独立版本线，两者功能对齐但版本号各自演进。
 > 安卓的详细更新记录同时维护在 `android/README.md`。
 
+## Android 1.3.3
+
+修「开启 VPN 后自己弹回去、代理也不生效」。
+
+- **TUN 栈 system → gvisor（主因）**：AAR 是按 `with_gvisor` 标签编的。非 root 的 Android 设备上 system 栈走原始 socket，UDP 转发常常不工作；而 external-controller 是独立的 HTTP 监听，照样能连上、照样「就绪」。表现就是 VPN 看似起来了、一点流量都不通。改成 gvisor 后数据面走纯用户态栈。
+- **失败原因不再被吞**：原来 `vpnError` 只写进 `statusJson`，界面从不展示，用户看到的就是「点一下自己弹回去」。现在标红显示在「更多」面板并只 toast 一次；错误同时写 `vpn-error.txt`，服务被回收后重开 App 仍能看到上次原因（超 24 小时不再提示）。
+- **端口释放**：独立进程内核 `stop()` 后 socket 可能还在 TIME_WAIT，紧接着 `ApplyConfig` 会因 7890/9090 被占而部分失败。现在等 600ms 再启进程内内核。
+- **控制器就绪超时 8s → 15s**：首次加载 11 万条规则集，低端机上 8 秒不够，会被误判为「内核未能就绪」而停掉。
+- **测试**：configgen 25、web-bundle 29、web-boot 53，合计 107 项全绿。新增断言锁住 gvisor 栈，以及「失败原因必须显示在界面上」。
+
 ## Android 1.3.2
 
 A3 + A4：把列表操作补成「不用点进详情也能管」。
