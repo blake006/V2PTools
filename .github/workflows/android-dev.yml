@@ -61,7 +61,10 @@ jobs:
           fi
           export PATH="$PATH:$(go env GOPATH)/bin"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+          # gomobile 既要 PATH 里能找到 gobind，也要在模块里声明 x/mobile 工具依赖
           go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          gomobile init || true
           mkdir -p android/app/libs
           cd android/native
           go get -tool golang.org/x/mobile/cmd/gobind
