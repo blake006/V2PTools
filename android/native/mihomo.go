@@ -9,6 +9,7 @@ package mihomo
 
 import (
 	"errors"
+	"fmt"
 	"syscall"
 
 	"github.com/metacubex/mihomo/component/dialer"
@@ -35,7 +36,15 @@ func SetHomeDir(dir string) {
 
 // Start 解析配置并启动内核。
 // fd > 0 时进入 VPN 模式：把 fd 写进 tun 配置，并装上 socket 保护钩子。
-func Start(config string, fd int) error {
+func Start(config string, fd int) (err error) {
+	// 内核内部任何一处 panic 都不能让 App 无声卡住：gomobile 只能看到返回值，
+	// 这里统一转成可见的错误文本，界面才有东西可显示。
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("mihomo panic: %v", r)
+		}
+	}()
+
 	if fd > 0 {
 		dialer.DefaultSocketHook = func(network, address string, c syscall.RawConn) error {
 			p := protector

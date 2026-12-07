@@ -133,12 +133,13 @@ class ProxyService : VpnService() {
         startForegroundCompat(getString(R.string.notif_vpn_running), "VPN 模式")
 
         // 建立 TUN / 启动 libcore 都可能阻塞，同样放到 worker
-        worker.execute { doStartVpn(cfg, ctl, mtu, ipv6, pkgMode, pkgs) }
+        worker.execute { doStartVpn(cfg, ctl, mixed, mtu, ipv6, pkgMode, pkgs) }
     }
 
     private fun doStartVpn(
         cfg: String,
         ctl: Int,
+        mixed: Int,
         mtu: Int = 1500,
         ipv6: Boolean = false,
         pkgMode: String = "all",
@@ -252,9 +253,9 @@ class ProxyService : VpnService() {
         // 3) MihomoAar.start() 只在解析异常时返回错误；配置应用失败（规则文件缺失、
         //    tun 建不起来等）内核只打日志，界面会误报「VPN 已启动」。用 external-controller
         //    是否就绪来判定内核真的跑起来了，失败要说清楚而不是假装成功。
-        if (err == null && !waitCtlReady(ctl, 15000)) {
+        if (err == null && !waitAnyReady(ctl, mixed, 15000)) {
             if (MihomoAar.available()) MihomoAar.stop() else LibcoreBridge.stopTun()
-            err = "内核未能就绪（配置应用失败），请查看日志或改用「手动代理」模式"
+            err = "内核没有就绪：控制口 $ctl 与代理口 $mixed 都无响应（端口被占或 TUN 初始化失败）"
         }
 
         if (err != null) {
@@ -274,23 +275,45 @@ class ProxyService : VpnService() {
     }
 
     /** 轮询 external-controller，确认进程内内核已经把配置应用起来了 */
-    private fun waitCtlReady(port: Int, timeoutMs: Long): Boolean {
-        if (port <= 0) return true
+    /** 单次探测：控制器 /version 是否返回 200 */
+    private fun ctlAlive(port: Int): Boolean {
+        if (port <= 0) return false
+        return try {
+            val c = java.net.URL("http://127.0.0.1:$port/version").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 500
+            c.readTimeout = 500
+            c.requestMethod = "GET"
+            val code = c.responseCode
+            c.disconnect()
+            code == 200
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** 单次探测：混合代理口能否建立 TCP（能连上说明 listener 已经在跑） */
+    private fun tcpAlive(port: Int): Boolean {
+        if (port <= 0) return false
+        return try {
+            java.net.Socket().use { sock ->
+                sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 500)
+                true
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 就绪判定：控制器能应答，或者混合代理口能建立 TCP，任一满足即认为内核起来了。
+     * 只盯控制器会把「内核在跑、只是观测口没起来」误判成失败，然后把还能用的 VPN 杀掉。
+     */
+    private fun waitAnyReady(ctl: Int, mixed: Int, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            if (ctlAlive(ctl) || tcpAlive(mixed)) return true
             try {
-                val c = java.net.URL("http://127.0.0.1:$port/version").openConnection() as java.net.HttpURLConnection
-                c.connectTimeout = 800
-                c.readTimeout = 800
-                c.requestMethod = "GET"
-                val code = c.responseCode
-                c.disconnect()
-                if (code == 200) return true
-            } catch (e: Exception) {
-                // 还没起来，继续等
-            }
-            try {
-                Thread.sleep(150)
+                Thread.sleep(400)
             } catch (e: InterruptedException) {
                 return false
             }

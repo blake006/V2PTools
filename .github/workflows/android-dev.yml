@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/mihomo.aar
-          key: mihomo-aar-${{ hashFiles('android/native/go.mod') }}-arm64-v1
+          key: mihomo-aar-${{ hashFiles('android/native/go.mod') }}-arm64-gvisor-v2
 
       - name: 编译 mihomo AAR（VpnService 进程内内核）
         run: |
@@ -66,7 +66,7 @@ jobs:
           cd android/native
           go get -tool golang.org/x/mobile/cmd/gobind
           go mod tidy
-          gomobile bind -target=android/arm64 -androidapi 26 -o ../app/libs/mihomo.aar .
+          gomobile bind -target=android/arm64 -androidapi 26 -tags with_gvisor -o ../app/libs/mihomo.aar .
           ls -lh ../app/libs/mihomo.aar
 
       - name: 安装 Gradle
